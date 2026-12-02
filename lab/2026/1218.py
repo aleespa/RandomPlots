@@ -1,393 +1,366 @@
 """
-The Lines at the Bottom of a Pool
+Spiral Arms Are a Traffic Jam
 
-Why does sunlight draw a net of bright, wobbling lines on the bottom of a
-swimming pool? The water barely moves, yet the light gathers into lines many
-times brighter than the floor around them.
+A spiral galaxy turning, and the surprise is that its spiral arms are not made of the
+same stars. Follow any bright star and it sails straight through the arms and out the
+other side. The stars move on; the spiral stays.
 
-Every ripple is a weak lens. Where the surface bulges, it bends the rays
-together; where it dips, it spreads them apart. Deep enough down, neighbouring
-rays cross, and where they cross the light piles up. These folds of light are
-called caustics.
+Every star circles the centre on a slightly flattened orbit, an ellipse. Line all
+the ellipses up and the arms vanish. Turn each one a little further than the one
+inside it and they crowd together along two curves: the spiral arms. Stars slow
+down and bunch up there, like cars at a jam that never clears even though no car
+stays in it. Astronomers call this a density wave, and it is how galaxies keep
+their spirals for billions of years.
 
-The top panel cuts through the pool from the side: watch the rays bend and
-fold into bright points on the floor. Below, the floor from above, where every
-fold becomes one of the lines.
+φ(a) = k ln a: the tilt of an orbit grows with its size.
 
-Each time a fold lands on the floor in the side view, a piano note sounds, low
-on the left, high on the right.
+Listen: a bamboo flute plays each time a highlighted star reaches the far end of
+its orbit, where it slows down in the jam, higher for the inner, faster stars,
+over a soft choir that drifts while the arms vanish and comes home when they
+return.
 
 Made with Python & PyTorch. Sound synthesized in NumPy.
-#caustics #optics #mathart #generativeart #randomplots
+#densitywave #spiralgalaxy #patternformation #mathart #randomplots
 """
 
 import gc
 
 import numpy as np
 import torch
-from loguru import logger
 
 from common import audio
-from common.gpu import blur, gaussian_kernel, select_device, splat
+from common.gpu import gaussian_kernel, blur, select_device, splat, wide_blur
 from common.image_processing import ImageProcessingSettings
-from common.music import PROGRESSIONS, STYLES, Scale
+from common.music import STYLES, Scale
 from common.video import (
     FPS,
     HEIGHT,
     WIDTH,
-    blit_mask,
     frame_count,
     latex_mask,
     palette_lut,
     render_frames,
+    smoothstep,
 )
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = 'Why do pool floors have these lines?'
-HOOK_Y = 300  # placed by hand
+HOOK = "The stars move. The spiral doesn't."
+HOOK_Y = 230
 HOOK_COLOUR = "#f4f0e7"
 
-DURATION = 15.0  # seconds; every wave completes a whole number of periods
+DURATION = 15.0  # seconds
 FRAME_COUNT = frame_count(DURATION)
+TAU = 2 * np.pi
 
-# --- The waves ------------------------------------------------------------------------
-WAVES = 18  # plane-wave components of the surface
-CYCLES = (5, 15)  # each wave's whole periods per loop, drawn from this range
-SPEED = 125.0  # px/s: shallow water, every wave travels at the same speed
-STRENGTH = 1.1  # rms of the focusing (d Delta_x / dx); folds appear where it reaches -1
+# Galaxy on screen.
+CENTRE = (WIDTH / 2, 860.0)
+SCALE_PX = 470.0  # pixels per unit of semi-major axis
+STARS = 160_000
+BULGE = 24_000
+FIELD = 1_500  # faint background stars
 
-# --- Layout ---------------------------------------------------------------------------
-SIDE_TOP, SIDE_BOTTOM = 150, 662  # px: the side-view panel
-SURFACE_Y, FLOOR_Y = 250, 630  # px: still water level and the floor, side view
-SURFACE_LIFT = (
-    20.0  # px: drawn wave height (exaggerated; the optics use the true slope)
+# Orbits: semi-major axis a in [A_MIN, A_MAX], tilt phi(a) = k ln(a / A_BAR) outside the
+# bar radius (aligned inside it), axis ratio b/a = 1 - ECC(a).
+A_MIN, A_MAX = 0.03, 1.08
+A_BAR = 0.13
+ECC = 0.3
+TWIST = 2.6  # k of the spiral
+DISC_SCALE = 0.32  # exponential disc scale length
+OMEGA = 0.11  # turns per second at a = 1 (flat rotation curve, omega ~ 1/a)
+OMEGA_CORE = 0.12  # softening of 1/a near the centre
+PATTERN = 0.018  # turns per second of the whole pattern
+
+SCATTER_ECC = 0.035  # per-star spread of the axis ratio
+SCATTER_TILT = 0.07  # ... and of the orbit's tilt, rad
+# A tracer's head: a small disc of splats.
+HEAD = [
+    (dx, dy)
+    for dx in (-2, -1, 0, 1, 2)
+    for dy in (-2, -1, 0, 1, 2)
+    if dx * dx + dy * dy < 5
+]
+
+ELLIPSES = 26
+ELLIPSE_SAMPLES = 2400
+TRACERS = 9
+TRAIL = 1.6  # seconds of trail behind a tracer
+TRAIL_SAMPLES = 240
+
+# Story (seconds): the ellipses appear, untwist into a bar, twist back to a spiral.
+ELLIPSE_IN = (3.6, 5.0)
+UNTWIST = (7.4, 9.6)
+RETWIST = (10.6, 12.9)
+ELLIPSE_OUT = (12.9, 13.9)
+# (tex, start, end) of the captions on screen
+LABELS = (
+    (r"$\mathrm{every\ star\ sails\ through\ the\ arms}$", 0.3, 4.0),
+    (r"$\mathrm{each\ one\ circles\ on\ an\ ellipse}$", 4.3, 7.4),
+    (r"$\mathrm{line\ them\ up\ and\ the\ arms\ vanish}$", 7.7, 10.4),
+    (r"$\mathrm{turn\ each\ a\ bit\ more\ and\ they\ return}$", 10.7, 13.0),
+    (r"$\mathrm{a\ traffic\ jam\ of\ stars}$", 13.3, 15.5),
 )
-FLOOR_TOP = 700  # px: the top-down view of the floor starts here
-SLICE_Y = 1310  # px: the floor row the side view cuts through
-PAD = 170  # px: photons start this far outside the floor so its edges fill in
-PHOTON_STEP = 0.5  # px between photons (before jitter)
-RAY_STEP = 9.0  # px between side-view rays
-TILE = 135  # px: pool tiles on the floor
+LABEL_SIZE = 50
+LABEL_Y = 1560
+LABEL_FADE = 0.35
 
-# --- Look -----------------------------------------------------------------------------
-BACKGROUND = "#03070d"
-WATER = "#06182a"  # side-view water tint
-SUN = "#ffcf7a"  # light above the surface
-LIGHT = ["#03070d", "#0a2a40", "#136f8a", "#4fd0e0", "#d8f8ff", "#ffffff"]
-FLOOR_GAIN = 0.20  # tone map: brightness = 1 - exp(-gain * light)
-SIDE_GAIN = 0.55  # the drawn rays
-GLOW_GAIN = 0.075  # the dense rays: light in the water
-LINE_ALPHA = 0.5
-STRIP = 8  # px: the floor's light under the side view
-BLOOM = 0.55
-TEXT = "#cfe9f0"
+# Soundtrack.
+STYLE = "bamboo_flute"  # common.music.STYLES
+FLUTE_LENGTH = 1.0  # s a flute note is held
+MIN_GAP = 0.22  # s between flute notes, at least
+END_NOTE = 13.3  # s: the closing low note, with the last caption
+# (chord degree, start, end) of the choir bed: home, suspended while unwound, home
+BED = ((0, 0.0, 7.6), (1, 7.4, 10.8), (0, 10.6, 13.6))
 
-# --- Sound ----------------------------------------------------------------------------
-STYLE = "felt_piano"  # common.music.STYLES: a piano note for every caustic that lands
-PROGRESSION = "drift"  # I IV I V under it, one chord per quarter of the loop
-SOUND_STEP = 0.004  # s: time grid on which the landings are found
-DEGREES = 11  # scale degrees spread across the screen, left (low) to right (high)
+BACKGROUND = "#03040a"
+# Disc colour from the core outwards: warm old stars to blue young ones.
+DISC = ("#ffd7a1", "#ffe9cf", "#dfe6ff", "#9fbcff", "#6f93ff")
+ELLIPSE_COLOUR = "#4fd6ff"
+TRACER_COLOUR = "#ffb86b"
+LABEL_COLOUR = "#e9ecf5"
 
 
-def waves(rng):
+def _rgb(colour):
+    return [int(colour[i : i + 2], 16) / 255.0 for i in (1, 3, 5)]
+
+
+def twist(seconds):
+    """k(t): the spiral's twist, unwound to a bar and wound back up."""
+    down = smoothstep((seconds - UNTWIST[0]) / (UNTWIST[1] - UNTWIST[0]))
+    up = smoothstep((seconds - RETWIST[0]) / (RETWIST[1] - RETWIST[0]))
+    return TWIST * (1.0 - down + up)  # a scalar or an array, like `seconds`
+
+
+def ellipse_alpha(seconds):
+    rise = smoothstep((seconds - ELLIPSE_IN[0]) / (ELLIPSE_IN[1] - ELLIPSE_IN[0]))
+    fall = smoothstep((seconds - ELLIPSE_OUT[0]) / (ELLIPSE_OUT[1] - ELLIPSE_OUT[0]))
+    return float(rise * (1.0 - fall))
+
+
+def label_alpha(seconds, start, end):
+    rise = smoothstep((seconds - start) / LABEL_FADE)
+    fall = smoothstep((end - seconds) / LABEL_FADE)
+    return float(rise * fall)
+
+
+def angular_speed(a):
+    """Phase speed (rad/s) round an orbit of semi-major axis a: a flat rotation curve."""
+    return TAU * OMEGA / (a + OMEGA_CORE) * (1.0 + OMEGA_CORE)
+
+
+def tilt(a, k):
+    """Orientation of the orbit of size a: aligned in the bar, k ln(a / A_BAR) outside."""
+    return k * torch.log(torch.clamp(a / A_BAR, min=1.0))
+
+
+def orbit_xy(a, psi, k, seconds, ecc=ECC, offset=0.0):
     """
-    Wave vectors k (px⁻¹), angular frequencies ω (rad/s), phases and floor
-    displacement amplitudes d (px), drawn once. ω = 2π n / DURATION for whole n,
-    so the loop closes; |k| = ω / SPEED (shallow water: one speed for all).
-    The amplitudes follow a falling spectrum and are scaled so the rms of the
-    focusing term d|k| over all waves is STRENGTH.
+    Screen position of a star at phase psi on the orbit of size a, at time `seconds`;
+    `ecc` and `offset` (extra tilt) give each star its own scatter about the wave.
     """
-    cycles = rng.integers(CYCLES[0], CYCLES[1] + 1, WAVES)
-    omega = 2.0 * np.pi * cycles / DURATION
-    wavenumber = omega / SPEED
-    angle = rng.uniform(0.0, 2.0 * np.pi, WAVES)
-    k = wavenumber[:, None] * np.stack([np.cos(angle), np.sin(angle)], axis=1)
-    phase = rng.uniform(0.0, 2.0 * np.pi, WAVES)
-    focus = rng.uniform(0.5, 1.0, WAVES) * (cycles / CYCLES[0]) ** -0.6
-    focus *= STRENGTH / np.sqrt(0.5 * np.sum(focus**2))
-    amplitude = focus / wavenumber  # px of floor displacement
-    return k, omega, phase, amplitude
-
-
-def tiles():
-    """Floor albedo: pale tiles with darker grout lines, (H, W) in [0, 1]."""
-    y, x = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
-    gx = np.abs(((x - WIDTH / 2) / TILE + 0.5) % 1.0 - 0.5) * TILE
-    gy = np.abs(((y - SLICE_Y) / TILE + 0.5) % 1.0 - 0.5) * TILE
-    grout = np.exp(-0.5 * (np.minimum(gx, gy) / 1.6) ** 2)
-    return 1.0 - 0.45 * grout
-
-
-def overlay():
-    """Static text and marks: (H, W, 3) colour premultiplied by alpha, and alpha."""
-    colour = np.zeros((HEIGHT, WIDTH, 3), np.float32)
-    alpha = np.zeros((HEIGHT, WIDTH, 3), np.float32)
-    text = np.array([int(TEXT[i : i + 2], 16) / 255 for i in (1, 3, 5)], np.float32)
-
-    def put(mask, x, y, strength, anchor="left"):
-        blit_mask(colour, mask, x, y, text, strength, anchor)
-        blit_mask(alpha, mask, x, y, (1, 1, 1), strength, anchor)
-
-    put(
-        latex_mask(r"$n_1 \sin\theta_1 = n_2 \sin\theta_2$", 46),
-        WIDTH // 2,
-        52,
-        0.9,
-        "centre",
-    )
-    put(latex_mask(r"$\mathrm{from\ the\ side}$", 30), 40, SIDE_TOP + 8, 0.6)
-    put(
-        latex_mask(r"$\mathrm{the\ floor{,}\ from\ above}$", 30),
-        40,
-        FLOOR_TOP + 22,
-        0.6,
-    )
-    # the slice: two short ticks at the floor's edges and a faint line between them
-    alpha[SLICE_Y, :] = 0.10
-    colour[SLICE_Y, :] = 0.10 * text
-    for x0 in (0, WIDTH - 34):
-        alpha[SLICE_Y - 1 : SLICE_Y + 2, x0 : x0 + 34] = 0.8
-        colour[SLICE_Y - 1 : SLICE_Y + 2, x0 : x0 + 34] = 0.8 * text
-    return colour, alpha
+    b = a * (1.0 - ecc * torch.clamp(a / A_BAR, max=1.0) ** 0.5)
+    x, y = a * torch.cos(psi), b * torch.sin(psi)
+    angle = tilt(a, k) + offset + TAU * PATTERN * seconds
+    c, s = torch.cos(angle), torch.sin(angle)
+    px = CENTRE[0] + SCALE_PX * (c * x - s * y)
+    py = CENTRE[1] - SCALE_PX * (s * x + c * y)
+    return px, py
 
 
 def generate(settings: ImageProcessingSettings = None):
     """
-    Pool caustics: sunlight refracted by a rippling water surface, splatted onto
-    the floor as photons. A seamless 15 s loop rendered on the GPU.
+    A kinematic density wave (Lindblad, Kalnajs): stars on nested elliptical orbits.
 
-    Surface: η(p, t) = Σ a_j cos(k_j·p − ω_j t + φ_j), WAVES plane waves with
-    ω_j = 2π n_j / DURATION (whole n_j, so the loop closes exactly) and
-    |k_j| = ω_j / SPEED (shallow water is non-dispersive). In the paraxial
-    limit a vertical ray hitting the surface at p is refracted by Snell's law and
-    lands on the floor (depth D) displaced by Δ = D (1 − 1/n) ∇η, so
-    Δ(p, t) = −Σ d_j k̂_j sin(k_j·p − ω_j t + φ_j) with d_j = D(1 − 1/n) a_j |k_j|
-    in px. The rms focusing Σ d_j|k_j| is set to STRENGTH, enough for the
-    Jacobian det(I + ∂Δ/∂p) to vanish along curves: the caustics.
+    Every star has a semi-major axis a (an exponential disc plus a compact bulge), an
+    axis ratio b/a = 1 - ECC (rounder in the bar), and a phase psi(t) = psi0 +
+    omega(a) t with omega ~ 1/a (a flat rotation curve), so inner stars lap outer ones.
+    The ellipse of size a is tilted by phi(a) = k ln(a / A_BAR) outside the bar radius,
+    and the whole pattern turns slowly at PATTERN turns/s. Because psi advances
+    uniformly, stars linger at the ends of their ellipses; where neighbouring ellipses
+    crowd, the lingering stars pile up into two arms (k > 0) or a bar (k = 0).
 
-    Floor (bottom panel): a jittered grid of photons every PHOTON_STEP px over
-    the floor plus PAD, each moved by Δ and splatted bilinearly; the density
-    relative to its mean is the light, tone-mapped 1 − exp(−g·light), lit on
-    a tiled albedo, bloomed and coloured through LIGHT.
-    Side view (top panel): rays every RAY_STEP px along the floor row SLICE_Y,
-    projected onto the vertical plane: from the surface (drawn SURFACE_LIFT px
-    high) to x + f·Δ_x at depth fraction f, splatted as samples one row apart,
-    so the envelopes (the cusps of the caustic in the water) light up by
-    themselves. Everything is a closed form in t, so frames are independent;
-    they render in order on the GPU (parallel=False).
+    One-shot, 15 s, every frame a closed form in t: the spiral with nine highlighted
+    tracer stars (trails = the same closed form at t - dt); the ellipses fade in;
+    k eases to 0 (bar) and back to TWIST (spiral); the ellipses fade out; rest.
+    Rendered on the GPU: all stars splatted bilinearly, a tight and a wide Gaussian
+    bloom, an exponential tone map, LaTeX captions composited as alpha masks.
+    Soundtrack: see `soundtrack`; the posted render is --seed 0 (audio seed 0).
     """
     settings = settings or ImageProcessingSettings(1)
     rng = settings.rng
     device = select_device()
-    f32 = dict(device=device, dtype=torch.float32)
 
-    k, omega, phase, amplitude = waves(rng)
-    jitter = rng.uniform(-0.5, 0.5, 2).astype(np.float32)  # sub-grid offset only
-    kx, ky = (torch.tensor(k[:, i], **f32) for i in (0, 1))
-    om, ph = torch.tensor(omega, **f32), torch.tensor(phase, **f32)
-    amp = torch.tensor(amplitude, **f32)
-    kn = np.linalg.norm(k, axis=1)
-    lift = torch.tensor(amplitude / kn, **f32)  # ∝ surface height
-    lift *= SURFACE_LIFT / float(lift.sum()) * 2.2
-    ux, uy = kx / torch.tensor(kn, **f32), ky / torch.tensor(kn, **f32)
+    # --- Stars, drawn once ---------------------------------------------------------
+    a_disc = rng.gamma(1.7, DISC_SCALE, STARS)
+    a_disc = a_disc[(a_disc > A_MIN) & (a_disc < A_MAX)]
+    a_bulge = np.abs(rng.normal(0.0, 0.07, BULGE)) + 0.001
+    a_all = np.concatenate([a_disc, a_bulge])
+    psi0 = rng.uniform(0.0, TAU, len(a_all))
+    lum = rng.lognormal(-0.2, 0.6, len(a_all))
+    lut = palette_lut(DISC, 256)
+    shade = np.clip(a_all / A_MAX + rng.normal(0.0, 0.06, len(a_all)), 0.0, 1.0)
+    colour = lut[(shade * 255).astype(int)] * lum[:, None]
+    colour[len(a_disc) :] *= 0.5  # the bulge is a dense, softer glow
+    # Scatter about the wave (a velocity dispersion): broadens the arms.
+    ecc = ECC + rng.normal(0.0, SCATTER_ECC, len(a_all))
+    offset = rng.normal(0.0, SCATTER_TILT, len(a_all))
+    offset[len(a_disc) :] = rng.uniform(0.0, TAU, BULGE)  # the bulge has no wave
 
-    # Floor photons: a grid with a fixed, smooth-free random jitter per photon.
-    floor_h = HEIGHT - FLOOR_TOP
-    gx = torch.arange(-PAD, WIDTH + PAD, PHOTON_STEP, **f32)
-    gy = torch.arange(FLOOR_TOP - PAD, HEIGHT + PAD, PHOTON_STEP, **f32)
-    px0 = gx[None, :].expand(len(gy), -1).reshape(-1)
-    py0 = gy[:, None].expand(-1, len(gx)).reshape(-1)
-    gen = torch.Generator(device=device).manual_seed(int(rng.integers(2**31)))
-    px0 = px0 + PHOTON_STEP * (torch.rand(px0.shape, generator=gen, **f32) - 0.5)
-    py0 = py0 + PHOTON_STEP * (torch.rand(py0.shape, generator=gen, **f32) - 0.5)
-    ones = torch.ones(len(px0), 1, **f32)
-    mean_floor = 1.0 / PHOTON_STEP**2
+    a_t = torch.tensor(a_all, device=device, dtype=torch.float32)
+    psi_t = torch.tensor(psi0, device=device, dtype=torch.float32)
+    omega_t = angular_speed(a_t)
+    colour_t = torch.tensor(colour, device=device, dtype=torch.float32)
+    ecc_t = torch.tensor(ecc, device=device, dtype=torch.float32)
+    offset_t = torch.tensor(offset, device=device, dtype=torch.float32)
 
-    # Side-view rays along the slice, and depth fractions one row apart.
-    # Dense rays (one per px) light the water; every RAY_STEP-th is also drawn as a line.
-    rx = torch.arange(-PAD, WIDTH + PAD, 1.0, **f32) + float(jitter[0])
-    drawn = (torch.arange(len(rx), device=device) % int(RAY_STEP)) == 0
-    depth = FLOOR_Y - SURFACE_Y
-    frac = (torch.arange(0, depth + 40, 1.0, **f32) + 0.5 + float(jitter[1])) / depth
-    side_ones = torch.ones(len(rx) * len(frac), 1, **f32)
-    line_ones = drawn[None, :].expand(len(frac), -1).reshape(-1, 1).float()
-    lines = torch.zeros(HEIGHT, WIDTH, 1, **f32)
-    # sunlight above the water: the same rays, vertical, fading in from the top
-    beam_x = (np.arange(-PAD, WIDTH + PAD, int(RAY_STEP)) + float(jitter[0]))[:, None]
-    beams = np.exp(-0.5 * ((np.arange(WIDTH)[None, :] - beam_x) / 0.6) ** 2).sum(0)
-    rise = np.clip((np.arange(HEIGHT) - SIDE_TOP) / (SURFACE_Y - SIDE_TOP), 0, 1)
-    sunbeams = torch.tensor(0.32 * rise[:, None] ** 1.5 * beams[None, :], **f32)
-    fine = gaussian_kernel(0.8, device)
+    # Tracers: bright stars at chosen radii; their trails are earlier positions.
+    tracer_a = np.linspace(0.3, 0.95, TRACERS) + rng.uniform(-0.02, 0.02, TRACERS)
+    tracer_psi = rng.uniform(0.0, TAU, TRACERS)
+    tr_a = torch.tensor(tracer_a, device=device, dtype=torch.float32)[:, None]
+    tr_psi = torch.tensor(tracer_psi, device=device, dtype=torch.float32)[:, None]
+    lag = torch.linspace(TRAIL, 0.0, TRAIL_SAMPLES, device=device)[None, :]
+    lag_s = np.linspace(TRAIL, 0.0, TRAIL_SAMPLES)
+    trail_weight = (1.0 - lag / TRAIL) ** 2
+    tracer_rgb = torch.tensor(_rgb(TRACER_COLOUR), device=device)
 
-    lut = torch.tensor(palette_lut(LIGHT, 1024), **f32)
-    kernel = gaussian_kernel(7.0, device)
-    albedo = torch.tensor(tiles(), **f32)
-    rows = torch.arange(HEIGHT, **f32)[:, None]
-    cols = torch.arange(WIDTH, **f32)
-    fade_in = ((rows - FLOOR_TOP) / 60.0).clamp(0, 1)  # soft top edge of the floor
-    floor_rows = rows >= FLOOR_TOP
-    side_rows = (rows >= SIDE_TOP) & (rows < SIDE_BOTTOM)
-    bg = torch.tensor(palette_lut([BACKGROUND, BACKGROUND], 2)[0], **f32)
-    water = torch.tensor(palette_lut([WATER, WATER], 2)[0], **f32)
-    sun = torch.tensor(palette_lut([SUN, SUN], 2)[0], **f32)
-    side_fade = ((rows - SIDE_TOP) / 50.0).clamp(0, 1) * (
-        (SIDE_BOTTOM - rows) / 12.0
-    ).clamp(0, 1)
-    text_colour, text_alpha = (torch.tensor(a, **f32) for a in overlay())
-    canvas = torch.zeros(HEIGHT, WIDTH, 1, **f32)
-    slice_y = torch.tensor(float(SLICE_Y), **f32)
+    # Ellipse skeleton.
+    ell_a = torch.linspace(A_BAR * 0.8, 1.0, ELLIPSES, device=device)[:, None]
+    ell_psi = torch.linspace(0.0, TAU, ELLIPSE_SAMPLES, device=device)[None, :]
+    ell_a, ell_psi = torch.broadcast_tensors(ell_a, ell_psi)
+    ellipse_rgb = torch.tensor(_rgb(ELLIPSE_COLOUR), device=device)
 
-    def displacement(x, y, t):
-        dx, dy = torch.zeros_like(x), torch.zeros_like(x)
-        for j in range(WAVES):  # one wave at a time keeps GPU memory small
-            s = torch.sin(kx[j] * x + ky[j] * y + (ph[j] - om[j] * t))
-            dx.sub_(amp[j] * ux[j] * s)
-            dy.sub_(amp[j] * uy[j] * s)
-        return dx, dy
+    # Background field and the dark sky, static.
+    sky = torch.zeros(HEIGHT, WIDTH, 3, device=device)
+    fx = torch.tensor(rng.uniform(0, WIDTH, FIELD), device=device, dtype=torch.float32)
+    fy = torch.tensor(rng.uniform(0, HEIGHT, FIELD), device=device, dtype=torch.float32)
+    fl = rng.lognormal(-2.2, 0.7, FIELD)[:, None] * lut[rng.integers(80, 256, FIELD)]
+    splat(sky, fx, fy, torch.tensor(fl, device=device, dtype=torch.float32))
+    background = torch.tensor(_rgb(BACKGROUND), device=device) * 255.0
 
-    def surface(x, t):
-        theta = (
-            kx[:, None] * x[None]
-            + ky[:, None] * slice_y
-            - om[:, None] * t
-            + ph[:, None]
-        )
-        return SURFACE_Y - (lift[:, None] * torch.cos(theta)).sum(0)
+    # Captions.
+    labels = []
+    for tex, start, end in LABELS:
+        mask = torch.tensor(latex_mask(tex, LABEL_SIZE), device=device)
+        labels.append((mask, start, end))
+    label_rgb = torch.tensor(_rgb(LABEL_COLOUR), device=device) * 255.0
 
-    def tone(light, gain):
-        v = 1.0 - torch.exp(-gain * light)
-        return v
+    tight = gaussian_kernel(1.6, device)
+    canvas = torch.zeros(HEIGHT, WIDTH, 3, device=device)
+    lines = torch.zeros(HEIGHT, WIDTH, 3, device=device)
 
     def render(frame):
-        t = DURATION * frame / FRAME_COUNT
-        image = bg.expand(HEIGHT, WIDTH, 3).clone()
+        seconds = DURATION * frame / (FRAME_COUNT - 1)
+        k = float(twist(seconds))
+        canvas.copy_(sky)
+        px, py = orbit_xy(a_t, psi_t + omega_t * seconds, k, seconds, ecc_t, offset_t)
+        splat(canvas, px, py, colour_t * 0.16)
 
-        # Floor, from above.
-        canvas.zero_()
-        dx, dy = displacement(px0, py0, t)
-        splat(canvas, px0 + dx, py0 + dy, ones)
-        light = blur(canvas, fine)[..., 0] / mean_floor * albedo
-        v = tone(light, FLOOR_GAIN)
-        v = v + BLOOM * blur(v[..., None], kernel)[..., 0] * 0.6
-        floor = lut[(v.clamp(0, 1) * 1023).long()] * fade_in[..., None]
-        image = torch.where(floor_rows[..., None], floor, image)
-
-        # The slice, from the side.
-        slice_light = v[SLICE_Y]  # the floor's light along the slice, (WIDTH,)
-        canvas.zero_()
         lines.zero_()
-        sx, _ = displacement(rx, slice_y.expand_as(rx), t)
-        top = surface(rx, t)
-        x = (rx[None, :] + frac[:, None] * sx[None, :]).reshape(-1)
-        y = (top[None, :] + frac[:, None] * (FLOOR_Y - top[None, :])).reshape(-1)
-        keep = (y <= FLOOR_Y + 0.5)[:, None].float()
-        splat(canvas, x, y, side_ones * keep)
-        splat(lines, x, y, line_ones * keep)
-        v = tone(canvas[..., 0], GLOW_GAIN) + LINE_ALPHA * tone(
-            lines[..., 0], SIDE_GAIN
-        )
-        v = v + BLOOM * blur(v[..., None], kernel)[..., 0] * 0.6
-        rays = lut[(v.clamp(0, 1) * 1023).long()]
-        top_px = surface(cols, t)  # surface height per pixel column
-        under = (rows > top_px[None, :]) & (rows <= FLOOR_Y)
-        above = rows <= top_px[None, :]
-        side = bg + 0.0 * rays
-        side = torch.where(under[..., None], water + rays, side)
-        side = torch.where(above[..., None], bg + sun * sunbeams[..., None], side)
-        # the surface line and the floor line
-        line = torch.exp(-0.5 * ((rows - top_px[None, :]) / 1.1) ** 2)
-        floor_line = torch.exp(-0.5 * ((rows - FLOOR_Y) / 1.0) ** 2)
-        side = side + 0.55 * line[..., None] * lut[900] + 0.18 * floor_line[..., None]
-        # under the floor line: the floor's own light along the slice
-        strip = ((rows > FLOOR_Y) & (rows <= FLOOR_Y + STRIP)).float()
-        strip_colour = lut[(slice_light.clamp(0, 1) * 1023).long()]
-        side = torch.where(
-            strip[..., None] > 0, strip_colour[None, :, :].expand(HEIGHT, -1, -1), side
-        )
-        side = bg + (side - bg) * side_fade[..., None]
-        image = torch.where(side_rows[..., None], side, image)
+        alpha = ellipse_alpha(seconds)
+        if alpha > 0:
+            ex, ey = orbit_xy(ell_a, ell_psi, k, seconds)
+            weight = torch.full((ex.numel(), 1), 0.4 * alpha, device=device)
+            splat(lines, ex, ey, weight * ellipse_rgb)
 
-        image = image * (1 - text_alpha) + text_colour
-        return image.clamp(0, 1) * 255.0
+        # Tracer trails: the same closed form at earlier times (k at those times too).
+        when = seconds - lag
+        tk = torch.tensor(twist(seconds - lag_s), device=device, dtype=torch.float32)
+        angle_shift = tk[None, :]
+        tx, ty = _tracer_xy(tr_a, tr_psi, when, angle_shift)
+        glow = (trail_weight * 0.9).expand_as(tx).reshape(-1, 1) * tracer_rgb
+        splat(lines, tx, ty, glow)
+        head_x, head_y = tx[:, -1], ty[:, -1]
+        for dx, dy in HEAD:
+            splat(lines, head_x + dx, head_y + dy, 0.5 * tracer_rgb.expand(TRACERS, 3))
+
+        light = canvas + 0.6 * blur(canvas, tight) + 0.9 * wide_blur(canvas, 26.0, 4)
+        light = light + lines + 1.2 * blur(lines, tight) + 0.5 * wide_blur(lines, 14, 2)
+        image = background + (255.0 - background) * (1.0 - torch.exp(-1.6 * light))
+
+        for mask, start, end in labels:
+            a = label_alpha(seconds, start, end)
+            if a <= 0:
+                continue
+            h, w = mask.shape
+            x0, y0 = int(WIDTH / 2 - w / 2), LABEL_Y
+            m = (a * mask)[:, :, None]
+            region = image[y0 : y0 + h, x0 : x0 + w]
+            image[y0 : y0 + h, x0 : x0 + w] = region * (1 - m) + m * label_rgb
+        return image
 
     render_frames(settings, render, FRAME_COUNT, parallel=False, rgb=True, hook=HOOK, hook_y=HOOK_Y, hook_colour=HOOK_COLOUR)
-    track = soundtrack(landings(k, omega, phase, amplitude), settings.audio_rng)
+    track = soundtrack(tracer_a, tracer_psi, settings.audio_rng)
     settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 
 
-def landings(k, omega, phase, amplitude):
+def _tracer_xy(a, psi0, when, k):
+    """Tracer positions (TRACERS, samples) at times `when` with twists `k`."""
+    psi = psi0 + angular_speed(a) * when
+    b = a * (1.0 - ECC)
+    x, y = a * torch.cos(psi), b * torch.sin(psi)
+    angle = k * torch.log(torch.clamp(a / A_BAR, min=1.0)) + TAU * PATTERN * when
+    c, s = torch.cos(angle), torch.sin(angle)
+    return (
+        CENTRE[0] + SCALE_PX * (c * x - s * y),
+        CENTRE[1] - SCALE_PX * (s * x + c * y),
+    )
+
+
+def soundtrack(tracer_a, tracer_psi, rng):
     """
-    Every moment a caustic lands on the floor in the side view: [(time, x, depth)].
+    Bamboo flute over a quiet choir, from the tracers' closed forms.
 
-    Along the slice the rays fold where J(x, t) = 1 + ∂Δ_x/∂x reaches zero at the
-    floor; a fan of rays touching the floor is a stretch of x where J < 0 being born.
-    J is evaluated from the same closed form as the frames on a fine (x, t) grid
-    over the loop; a landing is a negative stretch with no negative neighbour at the
-    previous time step (circularly), at its x. `depth` is how far J dips below zero
-    there over the next 0.3 s: how bright that caustic gets.
-    """
-    x = np.arange(0.0, WIDTH, 2.0)
-    times = np.arange(0.0, DURATION, SOUND_STEP)
-    unit = k / np.linalg.norm(k, axis=1)[:, None]
-    # ∂Δ_x/∂x = -Σ d_j û_x,j k_x,j cos(k·p - ωt + φ) on the row SLICE_Y
-    weight = -(amplitude * unit[:, 0] * k[:, 0])[:, None]
-    base = k[:, :1] * x[None, :] + (k[:, 1] * SLICE_Y + phase)[:, None]
-    w = omega[:, None]
-    jac = np.stack([1.0 + (weight * np.cos(base - w * t)).sum(0) for t in times])
-    negative = jac < 0
-    previous = np.roll(negative, 1, axis=0)
-    near = previous | np.roll(previous, 1, axis=1) | np.roll(previous, -1, axis=1)
-    events = []
-    ahead = int(round(0.3 / SOUND_STEP))
-    for i, j in zip(*np.nonzero(negative & ~near)):
-        if j > 0 and negative[i, j - 1]:
-            continue  # only the stretch's left end
-        span = jac[(i + np.arange(ahead)) % len(times), max(j - 15, 0) : j + 15]
-        events.append((float(times[i]), float(x[j]), float(-span.min())))
-    events.sort()
-    logger.info(f"{len(events)} caustic landings in the side view")
-    return events
-
-
-def soundtrack(events, rng):
-    """
-    Felt piano over a quiet string bed, a seamless loop (circular adds and room).
-
-    Every landing (see `landings`) strikes one piano note the moment its fan of rays
-    touches the floor in the side view: the pitch is the landing's x across the
-    screen, DEGREES degrees of the major scale from left (low) to right (high),
-    panned the same way; the velocity grows with how bright the caustic gets.
-    Landings closer than 0.12 s to the previous note are skipped so the line
-    breathes. Under it, strings hold the PROGRESSION, one chord per quarter of the
-    loop, and a low piano root starts each chord.
+    A tracer reaches the far end of its ellipse (psi = n pi, where it is slowest and
+    lingers in the jam) at t = (n pi - psi0) / omega(a): each such moment is a flute
+    note, higher for inner (faster) tracers, the end of the major axis alternating
+    between two neighbouring degrees, panned by the tracer's x on screen. Notes closer
+    than MIN_GAP to the previous one are skipped. Underneath, a soft choir ("u")
+    holds a quartal chord on the home degree while the arms are there, moves to a
+    suspended one while they are unwound (k -> 0), and comes home as they return;
+    a long low flute note lands on the closing caption. One-shot: nothing wraps.
     """
     style = STYLES[STYLE]
     scale = Scale(int(rng.choice(style.roots)), style.mode)
-    progression = PROGRESSIONS[PROGRESSION]
     track = audio.silence(DURATION)
 
+    events = []
+    for i, (a, psi0) in enumerate(zip(tracer_a, tracer_psi)):
+        omega = TAU * OMEGA / (a + OMEGA_CORE) * (1.0 + OMEGA_CORE)
+        n_first = int(np.ceil(psi0 / np.pi))
+        n_last = int(np.floor((psi0 + omega * DURATION) / np.pi))
+        for n in range(n_first, n_last + 1):
+            when = (n * np.pi - psi0) / omega
+            if not 0.15 <= when <= END_NOTE - 0.4:
+                continue
+            angle = twist(when) * np.log(max(a / A_BAR, 1.0)) + TAU * PATTERN * when
+            x = (1 if n % 2 == 0 else -1) * a * np.cos(angle)
+            events.append((when, i, n % 2, x))
+    events.sort()
     last = -1.0
-    played = 0
-    for when, x, depth in events:
-        if when - last < 0.12:
+    for when, i, side, x in events:
+        if when - last < MIN_GAP:
             continue
         last = when
-        degree = int(round((DEGREES - 1) * x / WIDTH)) - 2
-        velocity = round(float(np.clip(0.28 + 0.9 * depth, 0.25, 0.75)) * 20) / 20
-        note = style.voice(scale.hz(degree), velocity)
-        audio.add(track, audio.pan(note, 0.8 * (2 * x / WIDTH - 1)), when)
-        played += 1
-    logger.info(f"{played} piano notes")
+        degree = (TRACERS - 1 - i) // 2 + 2 * side
+        velocity = 0.42 + 0.2 * (1.0 - i / (TRACERS - 1))
+        note = audio.flute(scale.hz(degree), velocity, length=FLUTE_LENGTH)
+        audio.add(track, audio.pan(note, 0.75 * x), when, circular=False)
+    final = audio.flute(scale.hz(0, octave=-1), 0.6, length=DURATION - END_NOTE)
+    audio.add(track, audio.pan(final, 0.0), END_NOTE, circular=False)
 
-    bar = DURATION / len(progression)
-    for i, chord_degree in enumerate(progression):
-        for midi in scale.chord(chord_degree, 3, octave=-1):
-            bed = audio.strings(float(audio.midi_to_hz(midi)), bar, 0.16, 1.2, 1.6, 0.3)
-            audio.add(track, bed, i * bar - 0.3)
-        root = style.bass(scale.hz(chord_degree, octave=-2), 0.35)
-        audio.add(track, root, i * bar)
-    return audio.master(style.room(track, rng))
+    for degree, start, end in BED:
+        for pitch in scale.chord(degree, 3, octave=-1):
+            hz = float(audio.midi_to_hz(pitch))
+            held = audio.choir(
+                hz, end - start, 0.22, attack=1.2, release=1.6, vowel="u"
+            )
+            audio.add(track, held, start, circular=False)
+        root = float(audio.midi_to_hz(scale.note(degree, octave=-2)))
+        audio.add(
+            track, audio.pad(root, end - start, 0.25, 1.0, 1.6, 0.2), start, False
+        )
+    track = style.room(track, rng, circular=False)
+    return audio.master(track, loop=False)
 
 
 if __name__ == "__main__":

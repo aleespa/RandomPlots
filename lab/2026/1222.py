@@ -1,442 +1,488 @@
 """
-Euclid's Orchard
+The Mandelbrot Set Is Hiding Inside Itself
 
-Stand in an orchard where a tree grows at every whole-number point (a, b),
-and look around. Most trees are hidden behind others: the tree at (2, 4)
-stands exactly behind the one at (1, 2). You see a tree only when a and b
-share no common factor. Here the light of your gaze spreads out tree by tree:
-gold trees are in sight, and the hidden ones are coloured by the smallest
-prime they share: 2 teal, 3 blue, 5 violet, 7 or more rose.
+A zoom into the Mandelbrot fractal, three hundred million times closer, down
+one of the spirals of Seahorse Valley. At the bottom of the dive waits a
+perfect copy of the whole Mandelbrot set, cardioid, bulbs and antenna,
+turned to stand exactly as the first frame did.
 
-How much of the orchard can you see? Count further and further out, and the
-answer settles on 60.79…%, which is 6/π². The same number is the chance that
-two random whole numbers have no common factor, and nobody drew a circle to
-get it: π comes out of the primes, through 1 + 1/4 + 1/9 + 1/16 + … = π²/6.
+Every pixel is a number c. Start at z = 0 and repeat z ↦ z² + c: if z never
+flies away, c is in the set (black); the colours count how fast it escapes.
+That one rule hides infinitely many miniature Mandelbrot sets along its
+filaments, each dressed in its own hair of spirals. If the whole set were a
+football field wide, this copy would be smaller than a bacterium.
 
-Listen: a music-box bell rings as each new line of hidden trees appears, and
-another as each digit of 6/π² locks into place.
+Listen: every time the counter gains a zero, a gamelan bell rings one step
+lower, sinking with the dive, until the home chord lands on the copy.
 
-Made with Python & PyTorch. Sound synthesized in NumPy.
-#euclidsorchard #numbertheory #mathart #generativeart #randomplots
+Made with Python, NumPy, Numba & OpenCV. Sound synthesized in NumPy.
+#mandelbrotzoom #fractal #mathart #generativeart #randomplots
 """
 
 import gc
 
 import cv2
+import mpmath as mp
 import numpy as np
-import torch
-import torch.nn.functional as F
+from loguru import logger
+from numba import njit, prange
 
 from common import audio
-from common.gpu import blur, gaussian_kernel, select_device, wide_blur
 from common.image_processing import ImageProcessingSettings
-from common.music import STYLES, Scale
+from common.music import Scale
 from common.video import (
     FPS,
     HEIGHT,
     WIDTH,
+    blit_mask,
     frame_count,
+    hex_to_bgr,
     latex_mask,
+    palette_lut,
     render_frames,
     smoothstep,
 )
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = 'Stand in an orchard. How many trees can you see?'
-HOOK_Y = 240
+HOOK = 'Zoom 300 million times. Find this again.'
+HOOK_Y = 230
 HOOK_COLOUR = "#f4f0e7"
 
-DURATION = 15.0  # seconds, one-shot
+DURATION = 15.0  # seconds, a one-shot
 FRAME_COUNT = frame_count(DURATION)
-GROW_END = 12.2  # s: the gaze stops spreading here, then the picture rests
-R_START, R_END = 1.45, 100.0  # radius of the lit disc, in trees
-SCREEN_START, SCREEN_END = 250.0, 1250.0  # the same radius on screen, px
-M = 340  # the table of trees covers |a|, |b| <= M
-SS = 2  # supersampling
-FADE = 0.4  # s of fade to black at the end
 
-BACKGROUND = "#06080f"
-GOLD = "#ffc45a"  # trees in sight
-SHARED = {2: "#1f9a93", 3: "#2f6fc0", 5: "#7652c4", 7: "#b8508f"}  # hidden: by prime
-UNLIT = "#232a3d"
-HIDDEN_LEVEL = 0.85  # brightness of the hidden trees
-TEXT = "#efe9dc"
+# --- The target -------------------------------------------------------------------
+# The nucleus of a period-27 minibrot in Seahorse Valley (refined to 50 digits).
+NUCLEUS = ("-0.7746880598389581374206918", "-0.137407864636067237829304")
+PERIOD = 27
+LOCAL_CENTRE = -0.5  # frame centre, in the minibrot's own coordinates (as at start)
 
-# Bells: when the first hidden tree on each low line of sight goes dark.
-SPOKES = 40  # lines of sight (a, b) with 0 <= b <= a <= SPOKES
-GAP = 0.42  # s between bells, at least
-LAST_SPOKE = 10.6  # s
-MELODY = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 5, 6, 7, 8)  # scale degrees
+# --- The dive ---------------------------------------------------------------------
+START_CENTRE = -0.5  # the first frame's centre (the whole set)
+START_PX = 2.2e-3  # complex units per pixel in the first frame
+ZOOM_END = 13.0  # s: the zoom lands; the rest is a hold on the copy
+EASE_IN, EASE_OUT = 0.5, 3.5  # s of acceleration and of landing
 
+# --- The exponential map ------------------------------------------------------------
+COLUMNS = 4096  # angular samples; rows are spaced by the same angle in log r
+MAX_ITER = 9000
+SETTLED = 1e-12  # relative squared distance at which an orbit counts as periodic
+ESCAPE = 1e8  # |z|² bailout
+CORE = 0.15  # radius (in minibrot units) inside which everything is interior
+LEVELS = 9  # mip levels for the oversampled middle of the screen
 
-def rgb(colour: str) -> np.ndarray:
-    return np.array([int(colour[i : i + 2], 16) for i in (1, 3, 5)], np.float32)
+# --- Look -------------------------------------------------------------------------
+BACKGROUND = "#05030b"
+PALETTE = [
+    "#05030b",
+    "#1d1147",
+    "#4b2a8a",
+    "#b6407f",
+    "#f08a5d",
+    "#ffd9a0",
+    "#fff6e6",
+    "#f08a5d",
+    "#8e2f6e",
+    "#2a165c",
+    "#05030b",
+]
+CYCLES = 2  # palette cycles per 27-fold change in escape time
+PHASE = 0.0  # palette phase of the far field: dark
+LOG_NU_MAX = np.log(MAX_ITER)  # texture quantisation of log escape time
+FLOOR_PERCENTILE = 2  # the "far field" escape time of a ring of the map
+FLOOR_SMOOTH = 600  # rows (± 0.9 e-folds) of smoothing for it
+FAR_RADIUS = 1000  # px: where on screen the far field is measured
+INTERIOR = "#000000"
+TEXT, TEXT_Y, TEXT_SIZE = "#fff6e6", 1540, 76
+SHADOW = 14  # px: dark halo behind the counter
 
-
-def front(sec):
-    """Radius of the lit disc in trees, and the pixels per tree, at time `sec`."""
-    tau = np.clip(np.asarray(sec, dtype=float) / GROW_END, 0.0, 1.0)
-    u = 1.0 - (1.0 - tau) ** 1.7  # ease-out in log-radius
-    radius = R_START * (R_END / R_START) ** u
-    screen = SCREEN_START + (SCREEN_END - SCREEN_START) * smoothstep(tau)
-    return radius, screen / radius
-
-
-def front_time(radius):
-    """Inverse of `front`: the second at which the lit disc reaches `radius`."""
-    u = np.log(np.asarray(radius) / R_START) / np.log(R_END / R_START)
-    tau = 1.0 - (1.0 - np.clip(u, 0.0, 1.0)) ** (1.0 / 1.7)
-    return tau * GROW_END
-
-
-def orchard():
-    """Every tree within M: coordinates, gcd and distance, as flat (2M+1)^2 arrays."""
-    a, b = np.meshgrid(np.arange(-M, M + 1), np.arange(-M, M + 1), indexing="ij")
-    g = np.gcd(a, b)
-    return a, b, g, np.hypot(a, b)
-
-
-def counts():
-    """Sorted distances of all trees but the viewer's, and running counts of visible ones."""
-    _, _, g, norm = orchard()
-    keep = (norm > 0) & (norm <= M)
-    order = np.argsort(norm[keep], kind="stable")
-    norms = norm[keep][order]
-    visible = np.cumsum(g[keep][order] == 1)
-    return norms, visible
-
-
-def in_sight(norms, visible, radius):
-    """Fraction of the trees within `radius` that are in sight."""
-    n = int(np.searchsorted(norms, radius, side="right"))
-    return visible[n - 1] / n if n else 1.0
-
-
-def smallest_prime(g):
-    """Smallest prime factor of each entry of g >= 2 (g itself for primes)."""
-    out = np.where(g >= 2, g, 0)
-    for p in range(2, int(np.sqrt(g.max())) + 1):
-        hit = (out == g) & (g % p == 0) & (g > p)
-        out[hit] = p
-    return out
-
-
-class Renderer:
-    def __init__(self):
-        self.device = device = select_device()
-        a, b, g, norm = orchard()
-        prime = smallest_prime(g)
-        colour = np.zeros(a.shape + (3,), np.float32)
-        colour[g == 1] = rgb(GOLD)
-        for p, hexa in SHARED.items():
-            mask = (g >= 2) & ((prime == p) | ((p == 7) & (prime >= 7)))
-            colour[mask] = HIDDEN_LEVEL * rgb(hexa)
-        colour[g == 0] = 255.0  # the viewer
-        radius = np.where(g == 1, 0.25, 0.2).astype(np.float32)
-        radius[g == 0] = 0.3
-        tensor = lambda x: torch.tensor(x, device=device).reshape(-1, *x.shape[2:])
-        self.colour = tensor(colour)
-        self.radius = tensor(radius)
-        self.norm = tensor(norm.astype(np.float32))
-        self.visible = tensor((g == 1).astype(np.float32))
-        self.unlit = torch.tensor(rgb(UNLIT), device=device)
-        self.background = torch.tensor(rgb(BACKGROUND), device=device)
-        self.gold = torch.tensor(rgb(GOLD), device=device)
-        self.cool = torch.tensor(rgb(SHARED[2]), device=device)
-        self.white = torch.tensor(rgb(TEXT), device=device)
-
-        # Pixel centres of the supersampled frame, relative to the viewer.
-        ys = (torch.arange(HEIGHT * SS, device=device) + 0.5) / SS - HEIGHT / 2
-        xs = (torch.arange(WIDTH * SS, device=device) + 0.5) / SS - WIDTH / 2
-        self.y, self.x = torch.meshgrid(-ys, xs, indexing="ij")
-        self.rho = torch.hypot(self.x, self.y)[::SS, ::SS]
-        self.kernel = gaussian_kernel(2.5, device)
-
-        # Lines of sight: every visible tree (primitive vector), sorted by distance.
-        prim = (g == 1) & (norm <= 60)
-        order = np.argsort(norm[prim])
-        self.sight = np.stack([a[prim][order], b[prim][order]], 1).astype(np.float32)
-        self.sight_norm = norm[prim][order]
-
-        self.norms, self.cum = counts()
-        self.text_setup()
-
-        # Soft darkening behind the text bands, top and bottom.
-        yy = np.arange(HEIGHT, dtype=np.float32)
-        band = 0.8 * np.exp(-(((yy - 150) / 220) ** 2)) + 0.8 * np.exp(
-            -(((yy - 1735) / 230) ** 2)
-        )
-        band = torch.tensor(1 - np.clip(band, 0, 0.88), device=device)
-        self.band = band[:, None, None]
-
-    def text_setup(self):
-        def mask(tex, size):
-            return torch.tensor(latex_mask(tex, size), device=self.device)
-
-        self.label = mask(r"$\mathrm{trees\ in\ sight}$", 46)
-        self.glyphs = {c: mask(f"${c}$", 104) for c in "0123456789."}
-        self.glyphs["%"] = mask(r"$\%$", 104)
-        self.advance = max(self.glyphs[c].shape[1] for c in "0123456789") - 4
-        self.rule = mask(
-            r"$(a{,}\,b)\ \mathrm{is\ hidden\ when\ } a \mathrm{\ and\ } b"
-            r"\mathrm{\ share\ a\ factor}$",
-            40,
-        )
-        self.shared = mask(r"$\mathrm{shared\ factor}{:}$", 36)
-        self.keys = [
-            (mask(f"${k}$", 40), torch.tensor(1.25 * rgb(h), device=self.device))
-            for k, h in zip(("2", "3", "5", r"7{+}"), SHARED.values())
-        ]
-        self.formula = mask(r"$\frac{6}{\pi^2} = 60.79\ldots\%$", 88)
-        self.series = mask(
-            r"$1 + \frac{1}{4} + \frac{1}{9} + \frac{1}{16} + \cdots"
-            r" = \frac{\pi^2}{6}$",
-            50,
-        )
-
-    @staticmethod
-    def blit(image, mask, x, y, colour, alpha=1.0, centre=False):
-        """Composite a text mask onto the (H, W, 3) tensor at top-left (x, y)."""
-        h, w = mask.shape
-        if centre:
-            x -= w // 2
-        a = alpha * mask[..., None]
-        region = image[y : y + h, x : x + w]
-        region.mul_(1 - a).add_(a * colour)
-
-    def number(self, image, value, y):
-        """A percentage like 60.8%, centred, digits on a fixed advance."""
-        text = f"{100 * value:.1f}%"
-        widths = [
-            self.advance if c.isdigit() else self.glyphs[c].shape[1] for c in text
-        ]
-        x = WIDTH // 2 - sum(widths) // 2
-        base = y + self.glyphs["0"].shape[0]
-        for c, w in zip(text, widths):
-            mask = self.glyphs[c]
-            off = (w - mask.shape[1]) // 2 if c.isdigit() else 0
-            yy = base - mask.shape[0] + (6 if c == "%" else 0)
-            self.blit(image, mask, x + off, yy, self.gold)
-            x += w
-
-    def lines(self, radius, scale):
-        """Lines of sight and the shadow lines behind them, as two uint8 planes."""
-        strength = float(np.clip((scale - 18.0) / 50.0, 0.0, 1.0))
-        n = int(np.searchsorted(self.sight_norm, radius))
-        if strength < 0.03 or n == 0:
-            return None
-        cx, cy = WIDTH / 2, HEIGHT / 2
-        k = 16.0  # cv2 fixed point, 4 fractional bits
-        origin = (int(cx * k), int(cy * k))
-        flash = np.exp(-np.log(radius / self.sight_norm[:n]) / 0.18)
-        thick = 2 if scale > 70 else 1
-        sight = np.zeros((HEIGHT, WIDTH), np.uint8)
-        shadow = np.zeros((HEIGHT, WIDTH), np.uint8)
-        reach = min(radius, 2.5 * HEIGHT / scale)
-        for (a, b), nrm, f in zip(self.sight[:n], self.sight_norm[:n], flash):
-            p1 = (int((cx + a * scale) * k), int((cy - b * scale) * k))
-            value = int(255 * (0.35 + 0.65 * f))
-            cv2.line(sight, origin, p1, value, thick, cv2.LINE_AA, 4)
-            if 2 * nrm < radius:  # a hidden tree stands behind this one
-                x2 = cx + a / nrm * reach * scale
-                y2 = cy - b / nrm * reach * scale
-                p2 = (int(x2 * k), int(y2 * k))
-                cv2.line(shadow, p1, p2, 128, thick, cv2.LINE_AA, 4)
-        planes = torch.from_numpy(np.stack([sight, shadow])).to(self.device)
-        planes = planes.float() * (strength / 255.0)
-        gold = 0.42 * planes[0, ..., None] * self.gold
-        return gold + 0.3 * planes[1, ..., None] * self.cool
-
-    @torch.no_grad()
-    def frame(self, sec):
-        radius, scale = front(sec)
-        radius, scale = float(radius), float(scale)
-        x = self.x / scale
-        y = self.y / scale
-        a = torch.round(x).clamp(-M, M)
-        b = torch.round(y).clamp(-M, M)
-        d = torch.hypot(x - a, y - b) * scale  # px from the nearest tree's centre
-        idx = ((a + M) * (2 * M + 1) + (b + M)).long()
-        norm = self.norm[idx]
-        soft = 0.35 + 0.08 * radius
-        lit = ((radius - norm) / soft + 0.5).clamp(0, 1)
-        lit = lit * lit * (3 - 2 * lit)
-        vis = self.visible[idx]
-        age = torch.log(radius / norm.clamp(min=0.5)).clamp(min=0)
-        flash = vis * lit * torch.exp(-age / 0.16)
-        colour = self.unlit + lit[..., None] * (self.colour[idx] - self.unlit)
-        colour = colour * (1 + 1.4 * flash[..., None])
-        r = (0.11 + lit * (self.radius[idx] - 0.11)) * scale
-        cover = (r.clamp(min=1.0) - d + 0.5).clamp(0, 1)
-        shade = 1 - 0.35 * (d / r).clamp(max=1) ** 2
-        dots = (cover * shade)[..., None] * colour
-        dots = F.avg_pool2d(dots.permute(2, 0, 1)[None], SS)[0].permute(1, 2, 0)
-
-        bloom = float(np.clip(scale / 50.0, 0.3, 1.0))
-        glow = 0.9 * wide_blur(dots, 18.0, 6) + 0.6 * blur(dots, self.kernel)
-        image = self.background + dots + bloom * glow
-        ring = 0.16 * torch.exp(-(((self.rho - radius * scale) / 5.0) ** 2))
-        image = image + ring[..., None] * self.white
-        lines = self.lines(radius, scale)
-        if lines is not None:
-            image = image + lines
-        image = (image * self.band).clamp(0, 255)
-        self.text(image, sec, radius)
-        out = float(smoothstep((DURATION - sec) / FADE))
-        return image * out if out < 1 else image
-
-    def text(self, image, sec, radius):
-        white = self.white
-        label = float(smoothstep(sec / 0.4))
-        self.blit(image, self.label, WIDTH // 2, 70, white, label, True)
-        self.number(image, in_sight(self.norms, self.cum, radius), 128)
-        rule = float(smoothstep((sec - 2.0) / 0.6) * smoothstep((10.6 - sec) / 0.6))
-        if rule > 0:
-            self.blit(image, self.rule, WIDTH // 2, 1690, white, rule, True)
-            widths = [self.shared.shape[1] + 30]
-            widths += [m.shape[1] + 44 for m, _ in self.keys]
-            x = WIDTH // 2 - sum(widths) // 2
-            self.blit(image, self.shared, x, 1768, white, 0.8 * rule)
-            x += widths[0]
-            for (mask, colour), w in zip(self.keys, widths[1:]):
-                self.blit(image, mask, x, 1764, colour, rule)
-                x += w
-        end = float(smoothstep((sec - 11.4) / 0.8))
-        if end > 0:
-            self.blit(image, self.formula, WIDTH // 2, 1645, self.gold, end, True)
-            late = end * float(smoothstep((sec - 12.0) / 0.8))
-            self.blit(image, self.series, WIDTH // 2, 1790, white, late, True)
-
-
-# ------------------------------------------------------------------- the sound
-STYLE = "music_box"  # the default soundtrack: a key of TAGS
-# --audio-only tags: lead style and the bed under it.
-TAGS = {
-    "music_box": ("music_box", "pad"),
-    "kalimba": ("kalimba", "pad"),
-    "music_box_choir": ("music_box", "choir"),
+# --- Sound ------------------------------------------------------------------------
+LANDING = 0.985  # fraction of the dive at which the home chord lands
+STYLE = "gamelan"  # a key of SOUNDS; an --audio-only tag naming one overrides it
+SOUNDS = {  # tag: (lead voice, scale, melody roots, bed voice)
+    "gamelan": (audio.bell, "pelog", range(60, 68), "choir"),
+    "handpan": (audio.handpan, "minor", range(57, 65), "pad"),
+    "handpan_pelog": (audio.handpan, "pelog", range(55, 63), "choir"),
 }
-BED = ((0, 0.0, 4.6), (5, 4.2, 8.4), (3, 8.0, 11.6), (0, 11.4, DURATION))  # chords
 
 
-def spoke_events():
+@njit(parallel=True, fastmath=True, nogil=True, cache=True)
+def exp_map(ref, offset, log_r0, step, rows, cols, max_iter, out):
     """
-    (second, height, pan) for lines of sight (a, b), 0 <= b <= a <= SPOKES, gcd 1:
-    the moment the lit disc reaches the first hidden tree on the line, 2(a, b).
-    Lowest lines (smallest a + b) first, keeping only events at least GAP s
-    from one already kept, so the bells stay sparse as the lines multiply.
+    Smooth escape time of c = centre + r e^{iθ} on a log-polar grid, by perturbation
+    around the periodic reference orbit `ref` (with rebasing), -1 for interior.
     """
-    candidates = []
-    for a in range(1, SPOKES + 1):
-        for b in range(0, a + 1):
-            if np.gcd(a, b) == 1:
-                when = float(front_time(2 * np.hypot(a, b)))
-                angle = np.arctan2(b, a) / (np.pi / 4)  # 0 (axis) .. 1 (diagonal)
-                if when < LAST_SPOKE:
-                    candidates.append((a + b, when, 0.6 * (2 * angle - 1)))
-    events = []
-    for height, when, pan in sorted(candidates):
-        if all(abs(when - other) >= GAP for other, _, _ in events):
-            events.append((when, height, pan))
-    return sorted(events)
+    period = ref.shape[0] - 1
+    for i in prange(rows):
+        r = np.exp(log_r0 - i * step)
+        for j in range(cols):
+            theta = 2 * np.pi * j / cols
+            dc = offset + r * complex(np.cos(theta), np.sin(theta))
+            dz = 0j
+            m = 0
+            nu = -1.0
+            saved = 0j
+            events = 0
+            next_save = 1
+            for n in range(max_iter):
+                dz = (2 * ref[m] + dz) * dz + dc
+                m += 1
+                if m == period:
+                    m = 0
+                z = ref[m] + dz
+                r2 = z.real * z.real + z.imag * z.imag
+                if r2 > ESCAPE:
+                    nu = n + 2 - np.log2(0.5 * np.log(r2))
+                    break
+                if r2 < dz.real * dz.real + dz.imag * dz.imag:
+                    dz = z
+                    m = 0
+                if m == 0:  # z == dz here: check for a settled cycle
+                    d = dz - saved
+                    if d.real * d.real + d.imag * d.imag < SETTLED * r2:
+                        break
+                    events += 1
+                    if events == next_save:
+                        saved = dz
+                        next_save *= 2
+            out[i, j] = nu
 
 
-def digit_locks():
-    """Seconds at which each leading digit of the counter (6, 60, 60.8) stops changing."""
-    norms, cum = counts()
-    secs = np.linspace(0.0, GROW_END, 4000)
-    shown = [f"{100 * in_sight(norms, cum, float(front(s)[0])):.1f}" for s in secs]
-    final = shown[-1]
-    locks = []
-    for n in (1, 2, 4):  # "6", "60", "60.8"
-        wrong = [i for i, text in enumerate(shown) if text[:n] != final[:n]]
-        locks.append(float(secs[wrong[-1] + 1]) if wrong else 0.0)
-    return locks
+def minibrot():
+    """The nucleus (mp), its reference orbit (float64, period + 1 points) and size."""
+    mp.mp.dps = 50
+    c = mp.mpc(*NUCLEUS)
+    for _ in range(8):  # Newton on z_p(c) = 0
+        z, dz = mp.mpc(0), mp.mpc(0)
+        for _ in range(PERIOD):
+            dz = 2 * z * dz + 1
+            z = z * z + c
+        c -= z / dz
+    z, b, l = mp.mpc(0), mp.mpc(1), mp.mpc(1)
+    orbit = [0j]
+    for _ in range(1, PERIOD):
+        z = z * z + c
+        l *= 2 * z
+        b += 1 / l
+        orbit.append(complex(z))
+    orbit.append(0j)
+    size = 1 / (b * l * l)  # c ≈ nucleus + size · (main-set coordinate)
+    return c, np.array(orbit), size
 
 
-def soundtrack(rng, tag=STYLE):
+def zoom_progress(seconds):
+    """Fraction of the dive (in log scale) done by `seconds`, eased at both ends."""
+    s = np.linspace(0, ZOOM_END, 4001)
+    speed = smoothstep(np.clip(s / EASE_IN, 0, 1)) * (
+        1 - smoothstep(np.clip((s - (ZOOM_END - EASE_OUT)) / EASE_OUT, 0, 1))
+    )
+    done = np.concatenate([[0], np.cumsum(0.5 * (speed[1:] + speed[:-1]))])
+    return np.interp(seconds, s, done / done[-1])
+
+
+def decade_times(scale_end):
     """
-    Ambient: a soft bed (pad or choir) holding I, vi, IV, I, with sparse struck
-    accents from the maths. A bell (or kalimba) rings as each low line of sight
-    gets its first hidden tree (the moment the lit disc reaches 2(a, b), from
-    front_time), climbing the scale in order and panned by the line's angle;
-    taller lines (larger a + b) are softer. Each time a leading digit of the
-    counter locks for good (6, 60, 60.8, from the exact running fraction), a
-    fifth is struck an octave up, and the home chord rings as 6/pi^2 appears.
+    Seconds at which the zoom crosses ×10, ×100, ... (the counter's ticks), and the
+    moment the dive lands (LANDING of the way, in log scale).
     """
-    lead, bed = TAGS.get(tag, TAGS[STYLE])
-    style = STYLES[lead]
-    scale = Scale(int(rng.choice(style.roots)), style.mode)
-    hz = lambda note: float(audio.midi_to_hz(note))
+    s = np.linspace(0, DURATION, 30001)
+    decades = zoom_progress(s) * np.log10(1 / scale_end)
+    whole = np.arange(1, int(decades[-1]) + 1)
+    land = np.interp(LANDING, zoom_progress(s), s)
+    return np.interp(whole, decades, s), float(land)
+
+
+def soundtrack(scale_end, sound, rng):
+    """
+    One-shot ambient dive. A low bed (pad or choir) holds the scale's root and fifth,
+    its lowpass opening from dark to bright as the zoom deepens; each power of ten
+    the counter ticks past strikes the lead one scale step lower (the dive goes
+    down), with a soft upper neighbour half-way between ticks, panned left and right
+    in turn; when the copy settles into place, the home chord is struck, which the
+    choir/pad swells under and lets ring through the hold.
+    """
+    lead, mode, roots, bed = sound
+    scale = Scale(int(rng.choice(roots)), mode)
+    ticks, land = decade_times(scale_end)
+    n = len(ticks)
     track = audio.silence(DURATION)
-    kw = dict(circular=False)
 
-    def ring(degree, octave, velocity, when, pan=0.0, length=3.5):
-        note = style.voice(scale.hz(degree, octave), velocity, length)
-        audio.add(track, audio.pan(note, pan), when, **kw)
+    # Bed: root + fifth (+ octave), two dark/bright copies cross-faded by depth.
+    layer = audio.silence(DURATION)
+    for midi, velocity in (
+        (scale.root - 24, 0.14),
+        (scale.root - 12, 0.30),
+        (scale.root - 5, 0.22),
+        (scale.root, 0.12),
+    ):
+        hz = float(audio.midi_to_hz(midi))
+        audio.add(
+            layer,
+            audio.pad(
+                hz, DURATION - 0.6, velocity, attack=1.2, release=1.5, brightness=0.35
+            ),
+            0.0,
+            circular=False,
+        )
+        if bed == "choir":
+            voice = audio.choir(
+                2 * hz,
+                DURATION - 1.2,
+                0.5 * velocity,
+                attack=2.5,
+                release=1.5,
+                vowel="u",
+            )
+            audio.add(layer, voice, 0.4, circular=False)
+    t = np.arange(len(track)) / audio.SAMPLE_RATE
+    depth = np.interp(
+        t,
+        np.linspace(0, DURATION, 30001),
+        zoom_progress(np.linspace(0, DURATION, 30001)),
+    )[:, None]
+    track += audio.lowpass(layer, 450.0, circular=False) * (1 - depth)
+    track += audio.lowpass(layer, 2200.0, circular=False) * depth
 
-    # The very first sight: the viewer opens their eyes on eight trees.
-    ring(0, -1, 0.34, 0.05, 0.0, 4.0)
-    for k, (when, height, pan) in enumerate(spoke_events()):
-        degree = MELODY[k % len(MELODY)]
-        ring(degree, -1, 0.36 - 0.12 * min(height, 60) / 60, when, pan)
-    for k, when in enumerate(digit_locks()):
-        ring(4 + k, 0, 0.3, when, -0.3 + 0.3 * k)
-        ring(k, 1, 0.22, when + 0.12, 0.3 - 0.3 * k)
-    home = 11.6
-    for degree, octave, pan in ((0, 0, -0.2), (2, 0, 0.2), (4, 0, 0.0), (0, 1, 0.0)):
-        ring(degree, octave, 0.3, home, pan, 5.0)
+    # Strikes: the opening note, then one step down per power of ten.
+    size = len(scale.steps)
+    top = n + 2  # degrees above the root at the start
+    audio.add(track, audio.pan(lead(scale.hz(top), 0.55), 0.0), 0.05, circular=False)
+    for i, when in enumerate(ticks):
+        degree = top - 1 - i
+        side = -0.35 if i % 2 else 0.35
+        note = lead(scale.hz(degree), 0.5 + 0.15 * i / n)
+        audio.add(track, audio.pan(note, side), float(when), circular=False)
+        later = 0.5 * (when + (ticks[i + 1] if i + 1 < n else land))
+        echo = lead(scale.hz(degree + 2), 0.22)
+        audio.add(track, audio.pan(echo, -side), float(later), circular=False)
+    # Landing: the home chord, low root to octave.
+    for degree, velocity, side in ((0, 0.75, 0.0), (2, 0.45, -0.3), (size, 0.5, 0.3)):
+        audio.add(
+            track,
+            audio.pan(lead(scale.hz(degree), velocity), side),
+            land,
+            circular=False,
+        )
+    audio.add(
+        track,
+        audio.pan(lead(scale.hz(0, octave=-1), 0.55), 0.0),
+        land + 0.02,
+        circular=False,
+    )
+    swell = audio.silence(DURATION)
+    for midi in (scale.root - 12, scale.root - 5, scale.root):
+        voice = audio.choir(
+            float(audio.midi_to_hz(midi)),
+            DURATION - land - 0.6,
+            0.18,
+            attack=0.8,
+            release=1.2,
+            vowel="o",
+        )
+        audio.add(swell, voice, land - 0.3, circular=False)
+    track += audio.lowpass(swell, 2500.0, circular=False)
 
-    for degree, start, stop in BED:
-        for note in scale.chord(degree, 3, -2):
-            if bed == "choir":
-                voice = audio.choir(hz(note), stop - start, 0.14, 1.0, 1.6, "u")
-            else:
-                voice = audio.pad(hz(note), stop - start, 0.16, 1.4, 1.8, 0.3)
-            audio.add(track, voice, start, **kw)
-        root = scale.note(degree, -3)
-        root += 12 if root < 40 else 0
-        low = audio.pad(hz(root), stop - start, 0.14, 1.4, 1.8, 0.15)
-        audio.add(track, low, start, **kw)
-    return audio.master(style.room(track, rng, circular=False), loop=False)
+    track = audio.delay(track, 0.42, feedback=0.3, wet=0.2, circular=False)
+    track = audio.reverb(track, rng, 3.2, 0.38, tone=4000.0, circular=False)
+    return audio.master(track, loop=False)
 
 
 def generate(settings: ImageProcessingSettings = None):
     """
-    Euclid's orchard: the lattice points (a, b) seen from the origin.
+    A one-shot zoom into the Mandelbrot set, z ↦ z² + c, from the whole set down to
+    the period-27 minibrot whose nucleus is NUCLEUS (size ≈ 3.1e-9), by 3.2e8.
 
-    A tree at (a, b) is visible from (0, 0) iff gcd(a, b) = 1; otherwise it lies
-    exactly behind (a/g, b/g). The fraction of visible trees within radius R
-    tends to 1/zeta(2) = 6/pi^2 (with error O(log R / R)).
+    The size estimate s = 1 / (b l²) (with l = ∏ 2z_k, b = Σ 1/l_k along the nucleus
+    orbit) gives the minibrot's scale and orientation: c ≈ nucleus + s c'. The view is
+    centred on c' = LOCAL_CENTRE, the same point of the copy as the global centre of
+    the first frame (c = -0.5), and turned so the antenna points up: the screen axis
+    rotates from i to i s/|s| while the scale shrinks from START_PX to START_PX |s|,
+    so the last frame frames the copy exactly as the first frames the set. The first
+    frame's centre drifts onto the target as (px/px₀)².
 
-    Time drives one thing, the radius R(t) of the lit disc: log R eases out
-    from 1.45 to 100 trees over 12.2 s, while its on-screen radius grows from
-    250 to 1250 px, so the zoom (px per tree) falls from ~170 to 12.5. Each
-    pixel finds its nearest lattice point by rounding, looks up that tree's
-    gcd and distance in a precomputed (2M+1)^2 table and draws an anti-aliased
-    disc: gold if visible, coloured by the smallest prime of the gcd if hidden,
-    dim grey if still outside the disc. Visible trees flash as the front
-    passes (decay in log R). Per-pixel on the GPU at 2x supersampling, with a
-    two-scale bloom; while zoomed in, cv2 draws the lines of sight from the
-    viewer to each visible tree and the shadow lines behind them. The counter
-    is the exact running fraction of visible trees within R; the last 2.8 s
-    rest on 6/pi^2 and the series 1 + 1/4 + 1/9 + ... = pi^2/6, with a 0.4 s
-    fade. The picture uses no randomness; the seed only sets the soundtrack.
+    Render: one exponential map (log-polar image) around the target holds every
+    frame. Row k is a circle of radius r = r₀ e^{-kΔ}, column j the angle jΔ, with
+    Δ = 2π/COLUMNS so cells are square; each sample is the smooth escape time by
+    perturbation, z = Z + δ, δ ↦ (2Z + δ)δ + δc, around the nucleus orbit Z (exactly
+    periodic, so it never runs out), rebasing δ ↦ z whenever |z| < |δ|. Interior
+    points stop on Brent's cycle check or MAX_ITER. Colour is a palette cycled in
+    log(escape time), CYCLES turns per factor of 27 (the copy's escape times are
+    ~27× the set's), so the copy wears the first frame's colours. A frame is then
+    a cv2.remap of that map (ρ, θ per pixel), blended between mip levels where the
+    map is denser than the screen, plus a LaTeX magnification counter.
     """
     settings = settings or ImageProcessingSettings(1)
-    renderer = None
+
+    nucleus, ref, size = minibrot()
+    size_c = complex(size)
+    target = nucleus + size * LOCAL_CENTRE
+    offset = complex(target - nucleus)  # reference → target, exact enough in float64
+    start_centre = complex(mp.mpf(START_CENTRE) - target)  # first frame, relative
+    angle0, turn = np.pi / 2, np.angle(size_c)
+    scale_end = abs(size_c)
+    logger.info(f"Minibrot size {abs(size_c):.3e}, turned {np.degrees(turn):.1f} deg")
+
+    render = None  # an --audio-only run re-uses the frames on disk
     if not settings.audio_only:
-        renderer = Renderer()
+        # --- The exponential map, once ---
+        rho_max = np.hypot(WIDTH / 2, HEIGHT / 2) + abs(start_centre) / START_PX + 4
+        log_r0 = np.log(rho_max * START_PX)
+        log_r1 = np.log(CORE * scale_end)
+        step = 2 * np.pi / COLUMNS
+        rows = int(np.ceil((log_r0 - log_r1) / step)) + 1
+        escape = np.empty((rows, COLUMNS), np.float32)
+        logger.info(f"Exponential map {rows}×{COLUMNS}")
+        exp_map(ref, offset, log_r0, step, rows, COLUMNS, MAX_ITER, escape)
+        logger.info(f"Exponential map done, {np.mean(escape < 0):.1%} interior")
 
-    def render(frame):
-        return renderer.frame(frame / (FRAME_COUNT - 1) * DURATION)
+        # Texture: log escape time (premultiplied by "outside") and "outside", as uint16,
+        # coloured per frame so every scale's far field sits at the same palette phase.
+        texture = np.zeros((rows + 2, COLUMNS, 2), np.uint16)
+        floor = np.full(rows, np.nan)
+        for a in range(0, rows, 512):
+            nu = escape[a : a + 512]
+            outside = nu > 0
+            log_nu = np.log(np.maximum(nu, 1.0))
+            texture[a : a + len(nu), :, 0] = np.round(
+                np.minimum(log_nu / LOG_NU_MAX, 1) * outside * 65535
+            )
+            texture[a : a + len(nu), :, 1] = outside * 65535
+            masked = np.where(outside, log_nu, np.inf)
+            low = np.percentile(masked, FLOOR_PERCENTILE, axis=1)
+            floor[a : a + len(nu)] = np.where(np.isfinite(low), low, np.nan)
+        del escape
+        # the far-field escape time at each radius: filled, monotone and smooth
+        known = np.flatnonzero(np.isfinite(floor))
+        floor = np.interp(np.arange(rows), known, floor[known])
+        floor = np.maximum.accumulate(floor)
+        floor = np.convolve(
+            np.pad(floor, FLOOR_SMOOTH, mode="edge"),
+            np.ones(2 * FLOOR_SMOOTH + 1) / (2 * FLOOR_SMOOTH + 1),
+            "valid",
+        )
+        lut = palette_lut(PALETTE, 1024)[:, ::-1].astype(np.float32) * 255  # BGR
+        interior = np.array(hex_to_bgr(INTERIOR), np.float32)
+        per_efold = CYCLES / np.log(PERIOD)
+        pyramid = [texture]
+        for _ in range(LEVELS):
+            prev = pyramid[-1]
+            pyramid.append(
+                cv2.resize(
+                    prev, (prev.shape[1] // 2, (prev.shape[0] + 1) // 2), cv2.INTER_AREA
+                )
+            )
+        pad = 2
+        pyramid = [np.concatenate([p[:, -pad:], p, p[:, :pad]], 1) for p in pyramid]
+        rho_star = 1 / step  # px radius where map cells match screen pixels
 
-    render_frames(settings, render, FRAME_COUNT, parallel=False, rgb=True, hook=HOOK, hook_y=HOOK_Y, hook_colour=HOOK_COLOUR)
-    del renderer
-    gc.collect()
+        # --- Text ---
+        masks = [latex_mask(r"$\times\ 1$", TEXT_SIZE)]
+        masks += [latex_mask(rf"$\times\ 10^{{{k}}}$", TEXT_SIZE) for k in range(1, 9)]
+        shadows = [
+            np.clip(2 * cv2.GaussianBlur(np.pad(m, SHADOW), (0, 0), SHADOW / 2), 0, 1)
+            for m in masks
+        ]
+        text_bgr = np.array(hex_to_bgr(TEXT), np.float32)
+
+        u = np.arange(WIDTH, dtype=np.float32) - (WIDTH - 1) / 2
+        v = (HEIGHT - 1) / 2 - np.arange(HEIGHT, dtype=np.float32)
+        uu, vv = np.meshgrid(u, v)
+        background = np.array(hex_to_bgr(BACKGROUND), np.float32)
+
+        def view(seconds):
+            k = zoom_progress(seconds)
+            px = START_PX * scale_end**k
+            angle = angle0 + turn * k
+            centre = start_centre * (px / START_PX) ** 2  # relative to the target
+            return px, angle, centre
+
+        def geometry(d):
+            """Per mip level: bounding box, log ρ and θ/Δ of each pixel, blend weight."""
+            wx = uu + np.float32(d.real)
+            wy = vv + np.float32(d.imag)
+            rho = np.maximum(np.hypot(wx, wy), np.float32(1e-3))
+            log_rho = np.log(rho) / np.float32(step)
+            cols = np.arctan2(wy, wx) / np.float32(step)
+            level = np.clip(np.log2(np.float32(rho_star) / rho), 0, LEVELS)
+            cx, cy = (WIDTH - 1) / 2 - d.real, (HEIGHT - 1) / 2 + d.imag
+            out = []
+            for lev in range(LEVELS + 1):
+                half = rho_star / 2 ** (lev - 1) + 2 if lev else 1e9
+                y0, y1 = int(max(cy - half, 0)), int(min(cy + half + 1, HEIGHT))
+                x0, x1 = int(max(cx - half, 0)), int(min(cx + half + 1, WIDTH))
+                if y0 >= y1 or x0 >= x1:
+                    break
+                box = (slice(y0, y1), slice(x0, x1))
+                weight = np.maximum(0, 1 - np.abs(level[box] - lev))
+                if weight.any():
+                    out.append((lev, box, log_rho[box], cols[box], weight[..., None]))
+            return out
+
+        still = geometry(0j)  # once the start offset is under 1/100 px
+
+        def render(frame):
+            seconds = frame / (FRAME_COUNT - 1) * DURATION
+            px, angle, centre = view(seconds)
+            d = centre / (px * np.exp(1j * angle))
+            parts = still if abs(d) < 0.01 else geometry(d)
+            row_shift = np.float32((log_r0 - np.log(px)) / step)
+            col_shift = np.float32(angle / step)
+            acc = np.zeros((HEIGHT, WIDTH, 2), np.float32)
+            for lev, box, log_rho, cols, weight in parts:
+                f = np.float32(2.0**lev)
+                mx = ((cols + col_shift) % COLUMNS + 0.5) / f + np.float32(pad - 0.5)
+                my = (row_shift - log_rho + 0.5) / f - np.float32(0.5)
+                sample = cv2.remap(
+                    pyramid[lev],
+                    mx,
+                    my,
+                    cv2.INTER_LINEAR,
+                    borderMode=cv2.BORDER_REPLICATE,
+                )
+                acc[box] += weight * sample
+            # colour: log escape time relative to this frame's far field
+            far = np.interp(
+                row_shift - np.log(FAR_RADIUS) / step, np.arange(rows), floor
+            )
+            outside = acc[..., 1] / np.float32(65535)
+            log_nu = acc[..., 0] * np.float32(LOG_NU_MAX) / np.maximum(acc[..., 1], 1)
+            phase = (np.float32(per_efold) * (log_nu - np.float32(far)) + PHASE) % 1
+            image = lut[(phase * 1023).astype(np.int32)]
+            image *= outside[..., None]
+            image += (1 - outside[..., None]) * interior
+            # magnification counter, cross-fading between powers of ten
+            decades = np.log10(START_PX / px)
+            lo = min(int(np.floor(decades + 1e-6)), len(masks) - 1)
+            frac = smoothstep(np.clip((decades - lo - 0.85) / 0.15, 0, 1))
+            for k, alpha in ((lo, 1 - frac), (lo + 1, frac)):
+                if alpha > 0 and k < len(masks):
+                    blit_mask(
+                        image,
+                        shadows[k],
+                        WIDTH // 2,
+                        TEXT_Y - SHADOW,
+                        background,
+                        0.8 * alpha,
+                        "centre",
+                    )
+                    blit_mask(
+                        image,
+                        masks[k],
+                        WIDTH // 2,
+                        TEXT_Y,
+                        text_bgr,
+                        0.9 * alpha,
+                        "centre",
+                    )
+            return image
+
+    render_frames(settings, render, FRAME_COUNT, hook=HOOK, hook_y=HOOK_Y, hook_colour=HOOK_COLOUR)
     tag = settings.audio_tag
-    track = soundtrack(settings.audio_rng, tag if tag in TAGS else STYLE)
+    track = soundtrack(
+        scale_end, SOUNDS[tag] if tag in SOUNDS else SOUNDS[STYLE], settings.audio_rng
+    )
     settings.save_video(fps=FPS, crf=18, audio=track)
+    gc.collect()
 
 
 if __name__ == "__main__":

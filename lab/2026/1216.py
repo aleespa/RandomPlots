@@ -1,32 +1,32 @@
 """
-Cut a Möbius Strip in Half
+Three Answers to One Probability Question
 
-What happens if you cut a Möbius strip down the middle? You might expect two
-strips. You get one: a single loop, twice as long, as the light running along
-it shows by needing two laps to get round.
+Pick a random chord of a circle. What is the probability it is longer than a
+side of the triangle inside? Three circles answer with 20,000 random chords
+each, and disagree: 1/3, 1/2 and 1/4.
 
-A Möbius strip has only one side and only one edge, so the cut never really
-divides it. Cut it a third of the way in instead and the scissors go round
-twice before they meet their starting point. Now there are two pieces: a thin
-Möbius strip from the middle (gold), and a loop twice as long (violet), and the
-two are linked together, impossible to pull apart.
+This is Bertrand's paradox (1889), and no answer is wrong. Two random points
+on the circle, a random point on a random radius, a random midpoint inside:
+each is a fair way to pick a chord "at random", but they are different ways,
+and probability must know which. Red chords are the long ones: their midpoints
+lie in the triangle's inner circle.
 
-Every cut plays a glassy bell as it travels; when the light runs along the new
-loops, the bells climb with it.
+Listen: a note for each early chord and as each circle passes 10, 100 and 1,000
+chords; at the end, three notes at 3, 2 and 4 times one pitch.
 
-Made with Python, NumPy, Numba & OpenCV. Sound synthesized in NumPy.
-#mobiusstrip #topology #mathart #generativeart #randomplots
+Made with Python, NumPy & OpenCV. Sound synthesized in NumPy.
+#bertrandparadox #probability #mathart #generativeart #randomplots
 """
 
 import gc
 
 import cv2
 import numpy as np
-from numba import njit
+from loguru import logger
 
 from common import audio
 from common.image_processing import ImageProcessingSettings
-from common.music import STYLES, Scale
+from common.music import Scale
 from common.video import (
     FPS,
     HEIGHT,
@@ -39,539 +39,433 @@ from common.video import (
     smoothstep,
 )
 
-DURATION = 15.0  # seconds
+DURATION = 15.0  # seconds, one-shot
 FRAME_COUNT = frame_count(DURATION)
-TAU = 2.0 * np.pi
 
-# The strip: M(u, v) = ((R + W v cos u/2) cos u, (R + W v cos u/2) sin u, W v sin u/2).
-R, W = 1.0, 0.42
-NU = 720  # samples round the strip (u in [0, 2 pi])
-ROWS = np.array([0.0, 0.035, 0.1, 0.25, 0.5, 0.75, 0.9, 0.965, 1.0])  # across a piece
-NF = len(ROWS)
-THIRD = 1.0 / 3.0
-RAMP = 0.55  # radians behind the spark over which a cut opens
-GAP_CUT, GAP_OPEN = 0.045, 0.11  # half-gap of a cut (in v) while cutting / once open
+# --- The chords ----------------------------------------------------------------------
+CHORDS = 20000  # per circle
+SLOW = 5  # the first chords of each circle land one at a time, shown being built
+SLOW_START, SLOW_STEP = 0.15, 0.8  # s
+METHOD_LAG = 0.27  # s between the three circles' slow chords
+FAST_END = 11.0  # s, the last chord lands
+REVEAL = 11.4  # s, the exact answers appear
+ANSWERS = (3, 2, 4)  # 1 / k for the three methods
+MILESTONES = (10, 100, 1000)
 
-# Timeline (seconds).
-CUT1 = (0.15, 3.0)
-OPEN1 = (3.0, 3.8)
-PAINT1 = (3.4, 6.3)
-SWAP = (6.7, 7.2)  # cross-fade to a fresh strip
-CUT2 = (7.4, 11.3)
-OPEN2 = (11.3, 12.0)
-PAINT2 = (11.6, 14.0)
-FADE = 0.35
+# --- Layout (px) -----------------------------------------------------------------------
+R = 212  # circle radius
+CX = 292
+CYS = (612, 1102, 1592)
+MARGIN = 10
+SIDE = 2 * (R + MARGIN)  # crop around a circle, 1x
+SS = 2  # supersampling of the ink
+STEP = 0.7  # sample spacing along a chord, supersampled px
+TX = 572  # left edge of the panel text
+TITLE_YS = (112, 186)
+LEGEND_Y = 282
 
-# Camera and frame.
-DISTANCE = 6.0
-ELEVATION = np.radians(38.0)
-AZIMUTH0 = np.radians(-60.0)
-ORBIT = np.radians(110.0)  # over the whole video
-SPIN = 0.18  # extra slow roll of the strip about its axis, turns per video
-CENTRE = (WIDTH / 2, 940.0)
-SCALE_PX = 515.0  # screen radius of R + W at the target distance
-SS = 2
-CROP = (340, 1540)  # rows of the frame the strip can reach
-TITLE_Y, LABEL_Y, NOTE_Y = 300, 1470, 1520
+# --- Look ------------------------------------------------------------------------------
+PAPER = "#f4f0e7"
+LONG = "#b8432f"  # brick red: longer than the triangle's side
+SHORT = "#27466b"  # ink blue: shorter
+LINE = "#4a4440"  # circle and triangle
+TEXT, TEXT_DIM = "#2a2622", "#7a7068"
+INK = 0.04  # absorbance per unit of chord coverage, with every chord laid
+INK_FIRST = 0.7  # ... and the most it reaches while only a few chords are down
+INK_POWER = 0.5  # ink per chord ~ n^-0.5, so the density grows like sqrt(n)
+FLASH = 0.6  # s for a new chord's highlight to fade by e
 
-# Palette (hex, converted to BGR below).
-BACKGROUND = ("#04060d", "#0c1426")
-STRIP = "#2c7f9e"
-EDGE = "#9fe8f5"
-SPARK = "#fff1c9"
-GOLD = "#f2b049"
-VIOLET = "#a66bf0"
-TEXT = "#eef3f8"
-TEXT_DIM = "#9fb2c8"
-LIGHT = np.array([-0.45, 0.55, 0.70])  # world space, from above and to the side
-
-
-def _bgr(colour: str) -> np.ndarray:
-    return np.array(hex_to_bgr(colour), np.float32)
+# --- Sound -----------------------------------------------------------------------------
+# "box" (bells over pad and choir, posted) or "keys" (Rhodes over pad and strings)
+STYLE = "box"
+VARIANTS = {
+    # lead voice, mode, MIDI roots, second bed voice
+    "keys": (audio.rhodes, "dorian", range(55, 61), "strings"),
+    "box": (audio.bell, "lydian", range(67, 73), "choir"),
+}
+PROGRESSION = (0, 5, 3, 4)  # one chord per ~2.9 s, then home at the reveal
 
 
-def _ease(x):
-    """Half linear, half smoothstep: starts moving at once, still lands gently."""
-    x = np.clip(x, 0.0, 1.0)
-    return 0.5 * x + 0.5 * smoothstep(x)
+def chord_times():
+    """Landing time (s) of chord i of a circle, before the circle's lag."""
+    i = np.arange(CHORDS, dtype=float)
+    slow = SLOW_START + SLOW_STEP * i
+    last_slow = SLOW_START + SLOW_STEP * (SLOW - 1)
+    # then exponentially faster: chord i lands at a time linear in log i
+    u = np.log(np.maximum(i, SLOW - 1) / (SLOW - 1)) / np.log((CHORDS - 1) / (SLOW - 1))
+    fast = last_slow + (FAST_END - 2 * METHOD_LAG - last_slow) * u
+    return np.where(i < SLOW, slow, fast)
 
 
-def _ramp(sec, span):
-    return float(smoothstep((sec - span[0]) / (span[1] - span[0])))
-
-
-def mobius(u, v):
-    """Points of the strip; u and v broadcast. M(u + 2 pi, v) = M(u, -v)."""
-    r = R + W * v * np.cos(u / 2)
-    return np.stack((r * np.cos(u), r * np.sin(u), W * v * np.sin(u / 2)), -1)
-
-
-@njit(nogil=True, cache=True, fastmath=True)
-def _raster(sx, sy, sz, col, tris, image, zbuf):
-    """z-buffered triangles, colours interpolated (Gouraud) at pixel centres."""
-    h, w = zbuf.shape
-    for t in range(tris.shape[0]):
-        a, b, c = tris[t, 0], tris[t, 1], tris[t, 2]
-        x0, y0, x1, y1, x2, y2 = sx[a], sy[a], sx[b], sy[b], sx[c], sy[c]
-        area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
-        if abs(area) < 1e-9:
-            continue
-        inv = 1.0 / area
-        xa = max(int(np.floor(min(x0, min(x1, x2)))), 0)
-        xb = min(int(np.ceil(max(x0, max(x1, x2)))), w - 1)
-        ya = max(int(np.floor(min(y0, min(y1, y2)))), 0)
-        yb = min(int(np.ceil(max(y0, max(y1, y2)))), h - 1)
-        for py in range(ya, yb + 1):
-            fy = py + 0.5
-            for px in range(xa, xb + 1):
-                fx = px + 0.5
-                w0 = ((x1 - fx) * (y2 - fy) - (x2 - fx) * (y1 - fy)) * inv
-                w1 = ((x2 - fx) * (y0 - fy) - (x0 - fx) * (y2 - fy)) * inv
-                w2 = 1.0 - w0 - w1
-                if w0 < -1e-6 or w1 < -1e-6 or w2 < -1e-6:
-                    continue
-                z = w0 * sz[a] + w1 * sz[b] + w2 * sz[c]
-                if z < zbuf[py, px]:
-                    zbuf[py, px] = z
-                    for k in range(3):
-                        image[py, px, k] = (
-                            w0 * col[a, k] + w1 * col[b, k] + w2 * col[c, k]
-                        )
-
-
-def _grid_tris(pieces: int) -> np.ndarray:
-    idx = np.arange((NU + 1) * NF).reshape(NU + 1, NF)
-    a, b = idx[:-1, :-1].ravel(), idx[1:, :-1].ravel()
-    c, d = idx[1:, 1:].ravel(), idx[:-1, 1:].ravel()
-    one = np.concatenate((np.stack((a, b, c), 1), np.stack((a, c, d), 1)))
-    offset = np.arange(pieces)[:, None, None] * (NU + 1) * NF
-    return (one[None] + offset).reshape(-1, 3).astype(np.int32)
-
-
-def _comet(d):
-    """Brightness of a travelling light at distance d behind its head (d < 0: ahead)."""
-    ahead = np.exp(-((np.minimum(d, 0.0) / 0.12) ** 2))
-    behind = np.exp(-np.maximum(d, 0.0) / 0.8)
-    return np.where(d < 0, ahead, behind)
-
-
-class Scene:
-    """Which pieces exist at a given second, their colours, and the spark."""
-
-    def __init__(self):
-        self.u = np.linspace(0.0, TAU, NU + 1)
-        self.strip, self.edge = _bgr(STRIP), _bgr(EDGE)
-        self.gold, self.violet = _bgr(GOLD), _bgr(VIOLET)
-
-    def cut_progress(self, sec, act):
-        span, total = (CUT1, TAU) if act == 1 else (CUT2, 2 * TAU)
-        x = (sec - span[0]) / (span[1] - span[0])
-        return (total + RAMP) * float(_ease(x)), total
-
-    def pieces(self, sec, act):
-        """
-        A list of (lo, hi, lo_edge, hi_edge, base, glow): v-bounds per u, edge
-        strengths per u, a base colour and an added glow per u (NU + 1, 3).
-        """
-        u = self.u
-        p, total = self.cut_progress(sec, act)
-        if act == 1:
-            gap = GAP_CUT + (GAP_OPEN - GAP_CUT) * _ramp(sec, OPEN1)
-            g = gap * smoothstep((p - u) / RAMP)
-            cut = smoothstep(g / GAP_CUT)
-            head = (2 * TAU + 0.35) * float(
-                _ease((sec - PAINT1[0]) / (PAINT1[1] - PAINT1[0]))
-            )
-            on = 1.0 if sec > PAINT1[0] else 0.0
-            fade = 1.0 - _ramp(sec, (PAINT1[1] - 0.2, PAINT1[1] + 0.5))
-            out = []
-            for s, lo, hi, le, he in (
-                (u, g, np.ones_like(u), cut, 0.5 + 0 * u),
-                (u + TAU, -np.ones_like(u), -g, 0.5 + 0 * u, cut),
-            ):
-                d = head - s
-                paint = on * smoothstep(d / 0.3)
-                base = self.strip + paint[:, None] * (self.gold - self.strip)
-                glow = (on * fade * _comet(d))[:, None] * (_bgr(SPARK) * 0.75)
-                out.append((lo, hi, le, he, base, glow))
-            return out
-        gap = GAP_CUT + (GAP_OPEN - GAP_CUT) * _ramp(sec, OPEN2)
-        gp = gap * smoothstep((p - u) / RAMP)
-        gm = gap * smoothstep((p - TAU - u) / RAMP)
-        cp, cm = smoothstep(gp / GAP_CUT), smoothstep(gm / GAP_CUT)
-        x = float(_ease((sec - PAINT2[0]) / (PAINT2[1] - PAINT2[0])))
-        on = 1.0 if sec > PAINT2[0] else 0.0
-        fade = 1.0 - _ramp(sec, (PAINT2[1] - 0.2, PAINT2[1] + 0.5))
-        band_head, core_head = (2 * TAU + 0.35) * x, (TAU + 0.35) * x
-        one = np.ones_like(u)
-        out = []
-        for s, head, colour, lo, hi, le, he in (
-            (u, band_head, self.violet, THIRD + gp, one, cp, 0.5 * one),
-            (u, core_head, self.gold, -THIRD + gm, THIRD - gp, cm, cp),
-            (u + TAU, band_head, self.violet, -one, -THIRD - gm, 0.5 * one, cm),
-        ):
-            d = head - s
-            paint = on * smoothstep(d / 0.3)
-            base = self.strip + paint[:, None] * (colour - self.strip)
-            glow = (on * fade * _comet(d))[:, None] * (_bgr(SPARK) * 0.75)
-            out.append((lo, hi, le, he, base, glow))
-        return out
-
-    def spark(self, sec, act):
-        """World position and brightness of the cutting point, or None."""
-        p, total = self.cut_progress(sec, act)
-        if p <= 0 or p >= total:
-            return None
-        if act == 1:
-            u, v = p, 0.0
-        else:
-            u, v = (p, THIRD) if p < TAU else (p - TAU, -THIRD)
-        fade = min(1.0, p / 0.3, (total - p) / 0.3)
-        return mobius(np.array(u), np.array(v)), fade
-
-
-class Renderer:
-    def __init__(self):
-        self.scene = Scene()
-        self.tris = {2: _grid_tris(2), 3: _grid_tris(3)}
-        self.light = LIGHT / np.linalg.norm(LIGHT)
-        self.focal = SCALE_PX * DISTANCE / (R + W)
-
-        # Background: dark navy, a soft glow behind the strip.
-        ys, xs = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
-        r2 = ((xs - CENTRE[0]) / WIDTH) ** 2 + ((ys - CENTRE[1]) / WIDTH) ** 2
-        glow = np.exp(-r2 / 0.18)[..., None]
-        lo, hi = _bgr(BACKGROUND[0]), _bgr(BACKGROUND[1])
-        self.background = (lo + (hi - lo) * glow).astype(np.float32)
-        crop = self.background[CROP[0] : CROP[1]]
-        self.crop_ss = cv2.resize(
-            crop, (WIDTH * SS, (CROP[1] - CROP[0]) * SS), interpolation=cv2.INTER_LINEAR
-        )
-        k = np.arange(-60, 61, dtype=np.float32)
-        self.sprite = (
-            0.8 * np.exp(-(k[:, None] ** 2 + k[None] ** 2) / (2 * 14.0**2))
-            + 1.2 * np.exp(-(k[:, None] ** 2 + k[None] ** 2) / (2 * 3.5**2))
-        )[..., None]
-
-        size = 58
-        self.texts = {
-            "title1": latex_mask(
-                r"$\mathrm{Cut\ a\ M\ddot{o}bius\ strip\ down\ the\ middle}$", size
-            ),
-            "label1": latex_mask(r"$\mathrm{one\ loop{,}\ twice\ as\ long}$", 58),
-            "title2": latex_mask(
-                r"$\mathrm{Now\ cut\ it\ a\ third\ of\ the\ way\ in}$", size
-            ),
-            "note2": latex_mask(r"$\mathrm{the\ scissors\ go\ round\ twice}$", 40),
-            "label2": latex_mask(r"$\mathrm{two\ loops{,}\ linked\ together}$", 58),
-        }
-
-        # Compile the rasterizer once here, not in every worker at once.
-        image = np.zeros((4, 4, 3), np.float32)
-        zbuf = np.full((4, 4), np.inf, np.float32)
-        tri = np.array([[0, 1, 2]], np.int32)
-        pts = np.array([0.0, 3.0, 0.0], np.float32)
-        _raster(
-            pts, pts[::-1].copy(), pts, np.ones((3, 3), np.float32), tri, image, zbuf
-        )
-
-    @staticmethod
-    def camera(sec):
-        az = AZIMUTH0 + ORBIT * sec / DURATION
-        eye = DISTANCE * np.array(
-            [
-                np.cos(ELEVATION) * np.cos(az),
-                np.cos(ELEVATION) * np.sin(az),
-                np.sin(ELEVATION),
-            ]
-        )
-        forward = -eye / np.linalg.norm(eye)
-        right = np.cross(forward, [0.0, 0.0, 1.0])
-        right /= np.linalg.norm(right)
-        up = np.cross(right, forward)
-        return eye, forward, right, up
-
-    def project(self, p, sec):
-        eye, forward, right, up = self.camera(sec)
-        q = p - eye
-        zc = q @ forward
-        sx = (CENTRE[0] + self.focal * (q @ right) / zc) * SS
-        sy = (CENTRE[1] - CROP[0] - self.focal * (q @ up) / zc) * SS
-        return sx, sy, zc, eye
-
-    @staticmethod
-    def roll(p, sec):
-        """The strip turns slowly in its own plane (about z)."""
-        a = TAU * SPIN * sec / DURATION
-        c, s = np.cos(a), np.sin(a)
-        x, y = p[..., 0], p[..., 1]
-        return np.stack((c * x - s * y, s * x + c * y, p[..., 2]), -1)
-
-    def strip_image(self, sec, act):
-        """The strip alone, on the background crop, plus the frame's z-buffer."""
-        pieces = self.scene.pieces(sec, act)
-        u = self.scene.u
-        pts, cols = [], []
-        for lo, hi, le, he, base, glow in pieces:
-            v = lo[:, None] + (hi - lo)[:, None] * ROWS[None, :]
-            p = self.roll(mobius(u[:, None], v), sec)  # (NU + 1, NF, 3)
-            pu = np.gradient(p, axis=0)
-            pv = np.gradient(p, axis=1)
-            n = np.cross(pu, pv)
-            n /= np.linalg.norm(n, axis=-1, keepdims=True) + 1e-12
-            edge = np.zeros((NU + 1, NF))
-            edge[:, 0], edge[:, -1] = le, he
-            pts.append(p)
-            cols.append((n, base, glow, edge))
-        eye = self.camera(sec)[0]
-        image = self.crop_ss.copy()
-        zbuf = np.full(image.shape[:2], np.inf, np.float32)
-        allp = np.concatenate([p.reshape(-1, 3) for p in pts])
-        colours = []
-        for p, (n, base, glow, edge) in zip(pts, cols):
-            view = eye - p
-            view /= np.linalg.norm(view, axis=-1, keepdims=True)
-            facing = np.sum(n * view, -1, keepdims=True)
-            n = np.where(facing < 0, -n, n)
-            diffuse = np.clip(n @ self.light, 0, None)[..., None]
-            half = self.light + view
-            half /= np.linalg.norm(half, axis=-1, keepdims=True)
-            spec = np.clip(np.sum(n * half, -1), 0, None)[..., None] ** 40
-            rim = (1 - np.abs(np.sum(n * view, -1)))[..., None] ** 3
-            body = base[:, None, :]
-            c = body * (0.2 + 0.75 * diffuse) + 0.4 * rim * body + 85.0 * spec
-            c += glow[:, None, :]
-            edge_col = 0.5 * body + 0.6 * self.scene.edge
-            c += edge[..., None] * edge_col
-            colours.append(c.reshape(-1, 3))
-        sx, sy, sz, _ = self.project(allp, sec)
-        _raster(
-            sx.astype(np.float32),
-            sy.astype(np.float32),
-            sz.astype(np.float32),
-            np.concatenate(colours).astype(np.float32),
-            self.tris[len(pieces)],
-            image,
-            zbuf,
-        )
-        small = cv2.resize(
-            image, (WIDTH, CROP[1] - CROP[0]), interpolation=cv2.INTER_AREA
-        )
-        return small, zbuf
-
-    def add_spark(self, frame, zbuf, sec, act):
-        spark = self.scene.spark(sec, act)
-        if spark is None:
-            return
-        p, fade = spark
-        p = self.roll(p, sec)
-        sx, sy, sz, _ = self.project(p[None], sec)
-        x, y = int(round(sx[0])), int(round(sy[0]))
-        if not (0 <= x < zbuf.shape[1] and 0 <= y < zbuf.shape[0]):
-            return
-        hidden = zbuf[y, x] < sz[0] - 0.02
-        gain = fade * (0.3 if hidden else 1.0)
-        cx, cy = x // SS, y // SS + CROP[0]
-        h = self.sprite.shape[0] // 2
-        y0, y1 = max(cy - h, 0), min(cy + h + 1, HEIGHT)
-        x0, x1 = max(cx - h, 0), min(cx + h + 1, WIDTH)
-        patch = self.sprite[y0 - cy + h : y1 - cy + h, x0 - cx + h : x1 - cx + h]
-        frame[y0:y1, x0:x1] += gain * 255.0 * patch * (_bgr(SPARK) / 255.0)
-
-    def scene_frame(self, sec, act):
-        frame = self.background.copy()
-        strip, zbuf = self.strip_image(sec, act)
-        frame[CROP[0] : CROP[1]] = strip
-        self.add_spark(frame, zbuf, sec, act)
-        return frame
-
-    def text(self, frame, sec):
-        def alpha(start, end, fade=0.3):
-            return float(
-                smoothstep((sec - start) / fade) * smoothstep((end - sec) / fade)
-            )
-
-        t, d = _bgr(TEXT), _bgr(TEXT_DIM)
-        blits = (
-            ("title1", TITLE_Y, t, alpha(-1.0, SWAP[0] + 0.25)),
-            (
-                "label1",
-                LABEL_Y,
-                _bgr(GOLD) * 0.4 + t * 0.6,
-                alpha(PAINT1[0] + 0.4, SWAP[0] + 0.25),
-            ),
-            ("title2", TITLE_Y, t, alpha(SWAP[1] - 0.25, DURATION + 1)),
-            ("note2", NOTE_Y - 40, d, alpha(CUT2[0] + 1.2, CUT2[1] + 0.2)),
-            ("label2", LABEL_Y, t, alpha(PAINT2[0] + 0.3, DURATION + 1)),
-        )
-        for key, y, colour, a in blits:
-            if a > 0:
-                blit_mask(frame, self.texts[key], WIDTH // 2, y, colour, a, "centre")
-
-    def frame(self, sec):
-        if sec < SWAP[0]:
-            frame = self.scene_frame(sec, 1)
-        elif sec > SWAP[1]:
-            frame = self.scene_frame(sec, 2)
-        else:
-            w = float(smoothstep((sec - SWAP[0]) / (SWAP[1] - SWAP[0])))
-            frame = (1 - w) * self.scene_frame(sec, 1) + w * self.scene_frame(sec, 2)
-
-        # Bloom on everything brighter than the background.
-        lit = np.clip(frame - self.background, 0, None)
-        small = cv2.resize(lit, (WIDTH // 4, HEIGHT // 4), interpolation=cv2.INTER_AREA)
-        small = cv2.GaussianBlur(small, (0, 0), 7.0)
-        frame += 0.45 * cv2.resize(small, (WIDTH, HEIGHT))
-
-        self.text(frame, sec)
-        out = float(smoothstep((DURATION - sec) / FADE))
-        if out < 1:
-            frame = self.background + out * (frame - self.background)
-        return frame
-
-
-# ------------------------------------------------------------------- the sound
-STYLE = "music_box"  # bells in lydian over a quiet choir
-
-
-def _when(f, span, levels):
-    """First second in `span` at which f(sec) reaches each level (from the closed forms)."""
-    secs = np.linspace(span[0] - 0.2, span[1] + 0.6, 6000)
-    values = np.array([f(s) for s in secs])
-    return [float(secs[np.argmax(values >= max(level, 1e-3))]) for level in levels]
-
-
-def _pan(u, v, sec):
-    """Stereo position of the strip point M(u, v): where it is on screen."""
-    p = Renderer.roll(mobius(np.array(u), np.array(v)), sec)
-    eye, forward, right, _ = Renderer.camera(sec)
-    q = p - eye
-    x = (q @ right) / (q @ forward) * SCALE_PX * DISTANCE / (R + W)
-    return float(np.clip(0.75 * x / (WIDTH / 2), -0.8, 0.8))
-
-
-def soundtrack(rng: np.random.Generator) -> np.ndarray:
+def ink_strength(n):
     """
-    Music box: one glassy bell per eighth of a turn of each cut, panned to where
-    the spark is on screen. The midline cut climbs a scale once and lands on a
-    fifth when it meets itself; the light then climbs nine notes over its two
-    laps. The third-cut repeats its eight-note figure an octave higher on its
-    second lap (the scissors go round twice), and when the two new loops light
-    up, the long band climbs low while the Möbius core climbs high, ending on
-    the home chord. Underneath, a quiet choir holds I, then vi, II, I.
+    Absorbance per unit coverage with n chords down: strong for the first chords
+    so each one shows, thinning as they pile up so the finished weave stays
+    readable instead of turning black.
     """
-    style = STYLES[STYLE]
-    scale = Scale(int(rng.choice(style.roots)), style.mode)
-    hz = lambda note: float(audio.midi_to_hz(note))
-    scene = Scene()
-    track = audio.silence(DURATION)
-    kw = dict(circular=False)
+    return min(INK_FIRST, INK * (CHORDS / n) ** INK_POWER)
 
-    def ring(degree, octave, velocity, when, pan, length=3.0):
-        bell = style.voice(scale.hz(degree, octave), velocity, length)
-        audio.add(track, audio.pan(bell, pan), when, **kw)
 
-    def head_pan(s, sec):
-        return _pan(s % TAU, 0.6 if s % (2 * TAU) < TAU else -0.6, sec)
-
-    # Act 1: the midline cut, an eighth of a turn per bell, then the meeting.
-    cut = lambda sec: scene.cut_progress(sec, 1)[0]
-    for k, when in enumerate(_when(cut, CUT1, TAU * np.arange(8) / 8)):
-        ring(k, 0, 0.32 + 0.02 * k, when, _pan(k * TAU / 8, 0.0, when))
-    (meet,) = _when(cut, CUT1, [TAU])
-    ring(0, 1, 0.42, meet, 0.0, 4.0)
-    ring(4, 0, 0.36, meet, 0.0, 4.0)
-
-    # The light runs two laps of the one long band: nine notes, climbing.
-    span = PAINT1
-    head = lambda sec: (2 * TAU + 0.35) * float(
-        _ease((sec - span[0]) / (span[1] - span[0]))
+def sample_chords(rng):
+    """
+    CHORDS chords of the unit circle for each of Bertrand's three methods, as
+    (endpoints (n, 2, 2), midpoint distance d (n,), construction (n, 2)).
+    Construction: method 0, the angle of the second endpoint; 1 and 2, the
+    midpoint's angle phi.
+    """
+    out = []
+    # 0: two independent uniform points on the circle
+    a, b = rng.uniform(0, 2 * np.pi, (2, CHORDS))
+    ends = np.stack(
+        [np.stack([np.cos(a), np.sin(a)], 1), np.stack([np.cos(b), np.sin(b)], 1)], 1
     )
-    for k, when in enumerate(_when(head, span, np.pi / 2 * np.arange(9))):
-        ring(k, -1 if k < 4 else 0, 0.3, when, head_pan(k * np.pi / 2, when))
+    out.append((ends, np.abs(np.cos((a - b) / 2)), np.stack([a, b], 1)))
+    # 1: a uniform radius, a uniform point on it; 2: a uniform point in the disc
+    for method in (1, 2):
+        phi = rng.uniform(0, 2 * np.pi, CHORDS)
+        u = rng.uniform(0, 1, CHORDS)
+        d = u if method == 1 else np.sqrt(u)
+        mid = d[:, None] * np.stack([np.cos(phi), np.sin(phi)], 1)
+        along = np.stack([-np.sin(phi), np.cos(phi)], 1) * np.sqrt(1 - d * d)[:, None]
+        ends = np.stack([mid - along, mid + along], 1)
+        out.append((ends, d, np.stack([phi, phi], 1)))
+    return out
 
-    # Act 2: the third-cut goes round twice: the same figure, an octave up.
-    figure = (0, 2, 4, 6, 7, 6, 4, 2)
-    cut = lambda sec: scene.cut_progress(sec, 2)[0]
-    for k, when in enumerate(_when(cut, CUT2, TAU * np.arange(16) / 8)):
-        v = THIRD if k < 8 else -THIRD
-        ring(figure[k % 8], k // 8 - 1, 0.3, when, _pan(k * TAU / 8, v, when))
-    (meet,) = _when(cut, CUT2, [2 * TAU])
-    ring(5, 0, 0.38, meet, 0.0, 4.0)
-    ring(2, 0, 0.32, meet, 0.0, 4.0)
 
-    # Two loops light up: the long band low, the Möbius core high.
-    span = PAINT2
-    x = lambda sec: float(_ease((sec - span[0]) / (span[1] - span[0])))
-    band = lambda sec: (2 * TAU + 0.35) * x(sec)
-    core = lambda sec: (TAU + 0.35) * x(sec)
-    for k, when in enumerate(_when(band, span, np.pi / 2 * np.arange(9))):
-        ring(k, -1, 0.3, when, head_pan(k * np.pi / 2, when))
-    for k, when in enumerate(_when(core, span, np.pi / 2 * np.arange(1, 5))):
-        ring(4 + k, 1, 0.26, when, _pan(k * np.pi / 2, 0.0, when))
+def ink_samples(ends, long):
+    """
+    Pixel indices (into a (2, S, S) supersampled crop, class 0 = long, 1 = short)
+    of points every STEP px along each chord, concatenated in chord order, and the
+    offset where each chord's samples start.
+    """
+    s = SS * SIDE
+    p = (SIDE / 2 + R * ends * [1, -1]) * SS  # (n, 2, 2) supersampled px
+    length = np.linalg.norm(p[:, 1] - p[:, 0], axis=1)
+    counts = np.ceil(length / STEP).astype(int) + 1
+    offsets = np.concatenate([[0], np.cumsum(counts)])
+    chord = np.repeat(np.arange(len(ends)), counts)
+    u = (np.arange(offsets[-1]) - offsets[chord]) / (counts[chord] - 1)
+    xy = p[chord, 0] + u[:, None] * (p[chord, 1] - p[chord, 0])
+    xy = np.clip(np.rint(xy).astype(np.int64), 0, s - 1)
+    index = xy[:, 1] * s + xy[:, 0] + np.where(long[chord], 0, s * s)
+    return index.astype(np.int32), offsets
 
-    # The home chord as the painting finishes.
-    end = span[1]
-    for degree, octave in ((0, 0), (4, 0), (0, 1)):
-        ring(degree, octave, 0.4, end, 0.0, 5.0)
 
-    # The bed: a soft choir, I -> vi -> II -> I, and a low string root.
-    for degree, start, stop in (
-        (0, 0.0, SWAP[1]),
-        (5, SWAP[0], CUT2[1]),
-        (1, CUT2[1] - 0.3, end),
-        (0, end - 0.3, DURATION),
-    ):
-        for note in scale.chord(degree, 3, -2):
-            voice = audio.choir(hz(note), stop - start, 0.12, 0.8, 1.2, "u")
-            audio.add(track, voice, start, **kw)
-        low = audio.strings(
-            hz(scale.note(degree, -2)), stop - start, 0.14, 0.8, 1.2, 0.3
-        )
-        audio.add(track, low, start, **kw)
-    return audio.master(style.room(track, rng, circular=False), loop=False)
+def glyphs(size):
+    """Digit and point masks for a running estimate, built once."""
+    return {c: latex_mask(rf"$\mathrm{{{c}}}$", size) for c in "0123456789."}
+
+
+def blit_number(image, masks, text, x, bottom, colour, advance):
+    """Draw `text` digit by digit, bottoms on a common baseline, digits monospaced."""
+    for c in text:
+        m = masks[c]
+        if c == ".":
+            blit_mask(image, m, x + 2, bottom - m.shape[0], colour)
+            x += m.shape[1] + 6
+        else:
+            blit_mask(
+                image, m, x + (advance - m.shape[1]) // 2, bottom - m.shape[0], colour
+            )
+            x += advance
 
 
 def generate(settings: ImageProcessingSettings = None):
     """
-    Cutting a Möbius strip along its midline, then a third of the way in.
+    Bertrand's paradox (1889) as a 15 s one-shot. "A random chord is longer than
+    the side of the inscribed equilateral triangle" (length > sqrt(3) R, i.e. its
+    midpoint lies within R/2 of the centre, the triangle's incircle) has
+    probability 1/3, 1/2 or 1/4 depending on how the chord is chosen: two uniform
+    endpoints on the circle (P(d < 1/2) for d = |cos(dtheta/2)| is 1/3), a uniform
+    point on a uniform radius (d uniform: 1/2), or a uniform midpoint in the disc
+    (d = sqrt(u): 1/4).
 
-    The strip is M(u, v) = ((R + W v cos u/2) cos u, (R + W v cos u/2) sin u,
-    W v sin u/2) for u in [0, 2 pi], v in [-1, 1]; M(u + 2 pi, v) = M(u, -v) is
-    the half twist. A cut along the curve v = c is drawn as a gap of half-width
-    g(u) = gap * smoothstep((p - u) / RAMP) behind the cut point p(t), so the
-    strip is split into pieces with v-bounds that depend on u, each an
-    (NU + 1) x NF grid.
+    Data: 20000 chords per method from settings.rng, drawn up front, so the picture
+    depends on the seed (the posted video uses --seed 0). Chord i of a circle
+    lands at a fixed time: the first five 0.8 s apart (each circle 0.27 s behind
+    the one above), then at times linear in log i, so the count grows
+    exponentially to 20000 at 11 s. The exact answers fade in from 11.4 s and the
+    finished image rests to the end.
 
-    Act 1 (midline, v = 0): p runs 0 -> 2 pi. The two pieces v > 0 and v < 0
-    are one band, parametrised by s in [0, 4 pi) (s = u on the upper piece,
-    s = u + 2 pi on the lower), and a light with a comet tail runs along s from
-    0 to 4 pi, painting it gold: two laps round.
+    Frame at time s (t = frame / (FRAME_COUNT - 1), s = 15 t): for each circle the
+    first n(s) chords are laid as ink. Every chord is precomputed as samples 0.7 px
+    apart on a 2x grid; a frame bincounts the first n chords' samples (long and
+    short separately), area-downsamples to coverage, and multiplies the paper by
+    exp(-k(n) coverage A), k(n) = min(0.7, 0.04 sqrt(20000 / n)), with A the absorbance of brick red (long) or ink blue
+    (short) -- subtractive, like ink. New chords flash as thick lines with their
+    construction (the two endpoints; the radius and the point on it; the
+    midpoint), fading over 0.6 s, only during the first ~5 s. Running estimates
+    (long / n, three decimals) are composed from LaTeX digit masks built once; all
+    text is LaTeX (latex_mask / blit_mask). Pure function of s on the render_frames
+    thread pool.
 
-    Act 2 (v = 1/3, which continues as v = -1/3 after one lap): p runs 0 -> 4 pi,
-    and the cut opens at v = +1/3 when p > u and at v = -1/3 when p > u + 2 pi.
-    The pieces are the core |v| < 1/3 (a Möbius strip, painted gold, s = u) and
-    the outer band |v| > 1/3 (one band of length 4 pi, painted violet), linked.
-
-    Every frame is a closed-form function of the time: the grids are lit per
-    vertex (two-sided Lambert, Blinn highlight, rim, bright edges for the
-    strip's single edge and the cut edges), projected through an orbiting
-    perspective camera, rasterized with a z-buffer by a Numba kernel at 2x and
-    downsampled; a spark sprite marks the cut point, a quarter-res bloom and
-    LaTeX labels go on top. The picture uses no randomness; the seed only picks
-    the soundtrack's key and room (`soundtrack`).
+    Sound (posted: --seed 0, no --audio-only tag, STYLE "box" = music_box bells
+    in lydian over pad and "u" choir, audio seed = seed, root 70):
+    see soundtrack().
     """
     settings = settings or ImageProcessingSettings(1)
-    renderer = Renderer()
+    rng = settings.rng
+
+    methods = sample_chords(rng)
+    base = chord_times()
+    times = [base + k * METHOD_LAG for k in range(3)]
+    longs = [d < 0.5 for _, d, _ in methods]
+    ink = [ink_samples(ends, long) for (ends, _, _), long in zip(methods, longs)]
+    running = [np.cumsum(long) / np.arange(1, CHORDS + 1) for long in longs]
+    for k, long in enumerate(longs):
+        logger.info(f"Method {k}: {long.mean():.4f} long (exact 1/{ANSWERS[k]})")
+
+    paper = np.array(hex_to_bgr(PAPER), np.float32)
+    colours = {
+        name: np.array(hex_to_bgr(c), np.float32)
+        for name, c in (("long", LONG), ("short", SHORT), ("line", LINE))
+    }
+    text_c, dim_c = hex_to_bgr(TEXT), hex_to_bgr(TEXT_DIM)
+    absorb = np.stack(
+        [-np.log(colours["long"] / paper), -np.log(colours["short"] / paper)]
+    )  # (2, 3)
+
+    # --- Static picture: paper, labels, legend --------------------------------------
+    background = np.empty((HEIGHT, WIDTH, 3), np.float32)
+    background[:] = paper
+    labels = (
+        (r"$\mathrm{two\ random\ points}$", r"$\mathrm{on\ the\ circle}$"),
+        (r"$\mathrm{a\ random\ point\ on}$", r"$\mathrm{a\ random\ radius}$"),
+        (r"$\mathrm{a\ random\ midpoint}$", r"$\mathrm{inside\ the\ disc}$"),
+    )
+    for (first, second), cy in zip(labels, CYS):
+        blit_mask(background, latex_mask(first, 40), TX, cy - 178, dim_c)
+        blit_mask(background, latex_mask(second, 40), TX, cy - 128, dim_c)
+    approx = latex_mask(r"$P\ \approx$", 70)  # drawn once a circle has a chord
+    # Legend: a red and a blue stroke with their meaning.
+    long_word = latex_mask(r"$\mathrm{longer\ than\ its\ side}$", 38)
+    short_word = latex_mask(r"$\mathrm{shorter}$", 38)
+    stroke, gap = 56, 14
+    total = 2 * (stroke + gap) + long_word.shape[1] + 60 + short_word.shape[1]
+    x = (WIDTH - total) // 2
+    for word, colour in ((long_word, LONG), (short_word, SHORT)):
+        y_mid = LEGEND_Y + word.shape[0] // 2
+        cv2.line(
+            background,
+            (x, y_mid),
+            (x + stroke, y_mid),
+            hex_to_bgr(colour),
+            5,
+            cv2.LINE_AA,
+        )
+        x += stroke + gap
+        blit_mask(background, word, x, LEGEND_Y, dim_c)
+        x += word.shape[1] + 60
+
+    titles = [
+        (
+            latex_mask(r"$\mathrm{Pick\ a\ chord\ of\ a\ circle\ at\ random.}$", 52),
+            latex_mask(
+                r"$\mathrm{Is\ it\ longer\ than\ the\ triangle\text{'}s\ side?}$", 52
+            ),
+        ),
+        (
+            latex_mask(r"$\mathrm{Three\ fair\ ways\ to\ pick\ it{,}}$", 52),
+            latex_mask(r"$\mathrm{three\ different\ answers.}$", 52),
+        ),
+    ]
+    for pair in titles:
+        for m in pair:
+            assert m.shape[1] < WIDTH - 60, m.shape
+    exact = [
+        latex_mask(rf"$\mathrm{{exactly}}\ \ \dfrac{{1}}{{{k}}}$", 66) for k in ANSWERS
+    ]
+    digits = glyphs(70)
+    advance = max(digits[c].shape[1] for c in "0123456789") + 3
+    number_x = TX + approx.shape[1] + 16
+
+    # Circle and triangle outlines, one alpha mask shared by the three crops.
+    outline = np.zeros((SIDE, SIDE), np.uint8)
+    centre = (SIDE * 8, SIDE * 8)  # 4-bit subpixel
+    cv2.circle(outline, centre, R * 16, 150, 2, cv2.LINE_AA, 4)
+    vertices = np.array(
+        [
+            [SIDE / 2 + R * np.cos(a), SIDE / 2 - R * np.sin(a)]
+            for a in np.pi / 2 + 2 * np.pi / 3 * np.arange(3)
+        ]
+    )
+    cv2.polylines(
+        outline, [np.rint(vertices * 16).astype(np.int32)], True, 95, 1, cv2.LINE_AA, 4
+    )
+    outline_alpha = outline.astype(np.float32)[..., None] / 255
+
+    def to_px(point):
+        """Unit-circle point -> 4-bit subpixel crop coordinates."""
+        return (
+            int(round((SIDE / 2 + R * point[0]) * 16)),
+            int(round((SIDE / 2 - R * point[1]) * 16)),
+        )
+
+    def flash(k, s):
+        """Highlight masks (long, short, construction) of circle k's recent chords."""
+        gate = 1.0 - float(smoothstep((s - 3.6) / 1.4))
+        if gate <= 0:
+            return None
+        ends, d, angle = methods[k]
+        age = s - times[k]
+        recent = np.flatnonzero((age >= 0) & (age < 5 * FLASH))
+        if len(recent) == 0:
+            return None
+        masks = np.zeros((3, SIDE, SIDE), np.uint8)
+        for i in recent[np.argsort(-age[recent])]:  # oldest first
+            h = gate * np.exp(-age[i] / FLASH) * float(smoothstep(age[i] / 0.08))
+            value = int(255 * h)
+            if value < 2:
+                continue
+            target = masks[0] if longs[k][i] else masks[1]
+            a, b = to_px(ends[i, 0]), to_px(ends[i, 1])
+            cv2.line(target, a, b, value, 3, cv2.LINE_AA, 4)
+            mark = masks[2]
+            dot = int(6.5 * 16)
+            if k == 0:
+                cv2.circle(mark, a, dot, value, -1, cv2.LINE_AA, 4)
+                cv2.circle(mark, b, dot, value, -1, cv2.LINE_AA, 4)
+            else:
+                phi = angle[i, 0]
+                mid = d[i] * np.array([np.cos(phi), np.sin(phi)])
+                if k == 1:
+                    rim = to_px((np.cos(phi), np.sin(phi)))
+                    cv2.line(mark, to_px((0, 0)), rim, value // 2, 2, cv2.LINE_AA, 4)
+                cv2.circle(mark, to_px(mid), dot, value, -1, cv2.LINE_AA, 4)
+        return masks.astype(np.float32) / 255
+
+    s2 = SS * SIDE
 
     def render(frame):
-        return renderer.frame(frame / (FRAME_COUNT - 1) * DURATION)
+        s = DURATION * frame / (FRAME_COUNT - 1)
+        image = background.copy()
+
+        for k, cy in enumerate(CYS):
+            n = int(np.searchsorted(times[k], s, side="right"))
+            index, offsets = ink[k]
+            y0, x0 = cy - SIDE // 2, CX - SIDE // 2
+            crop = image[y0 : y0 + SIDE, x0 : x0 + SIDE]
+            if n:
+                hits = np.bincount(index[: offsets[n]], minlength=2 * s2 * s2)
+                hits = hits.astype(np.float32).reshape(2, s2, s2)
+                cover = [
+                    cv2.resize(h, (SIDE, SIDE), interpolation=cv2.INTER_AREA) * STEP
+                    for h in hits
+                ]
+                density = (
+                    cover[0][..., None] * absorb[0] + cover[1][..., None] * absorb[1]
+                )
+                crop *= np.exp(-ink_strength(n) * density)
+            crop += outline_alpha * (colours["line"] - crop)
+            masks = flash(k, s)
+            if masks is not None:
+                for mask, name in zip(masks, ("long", "short", "line")):
+                    a = mask[..., None]
+                    crop += a * (colours[name] - crop)
+
+            # Running estimate, then the exact answer.
+            if n:
+                shown = float(smoothstep((s - times[k][0]) / 0.15))
+                top = cy + 18 - approx.shape[0]
+                blit_mask(image, approx, TX, top, colours["long"], alpha=shown)
+                value = f"{running[k][n - 1]:.3f}"
+                blit_number(
+                    image, digits, value, number_x, cy + 18, colours["long"], advance
+                )
+            fade = float(smoothstep((s - REVEAL - 0.25 * k) / 0.5))
+            if fade > 0:
+                blit_mask(image, exact[k], TX, cy + 52, text_c, alpha=fade)
+
+        # The question, then the conclusion.
+        swap = float(smoothstep((s - REVEAL) / 0.5))
+        for pair, alpha in ((titles[0], 1 - swap), (titles[1], swap)):
+            if alpha <= 0:
+                continue
+            for m, y in zip(pair, TITLE_YS):
+                blit_mask(image, m, WIDTH // 2, y, text_c, alpha=alpha, anchor="centre")
+        return image
 
     render_frames(settings, render, FRAME_COUNT)
-    del renderer
-    gc.collect()
-    track = soundtrack(settings.audio_rng)
+    track = soundtrack(
+        times, longs, methods, settings.audio_tag or STYLE, settings.audio_rng
+    )
     settings.save_video(fps=FPS, crf=18, audio=track)
+    gc.collect()
+
+
+def soundtrack(times, longs, methods, variant, rng):
+    """
+    Ambient one-shot: a sustained bed with sparse struck accents from the chords.
+
+    Bed: pad chords I vi IV V in the variant's mode (dorian for "keys", lydian for
+    "box"), ~2.9 s each, an octave and a half under the lead, with strings
+    ("keys") or an "u" choir ("box") an octave above; it swells as the ink
+    builds, then lands on the home chord at the reveal and rings out.
+    Accents (Rhodes for "keys", bells for "box"): each of the first five chords of
+    every circle, as it lands -- longer chords lower, panned by the chord's
+    midpoint x; one note per circle as its count passes 10, 100 and 1000 (tones
+    of the current bed chord, rising); at the reveal, three notes at 3, 2 and 4
+    times one frequency, one per circle as its exact answer 1/3, 1/2, 1/4
+    appears (the answers as harmonics). Echo, long room, circular=False,
+    master(loop=False).
+    """
+    voice, mode, roots, second = VARIANTS[variant]
+    root = int(rng.choice(roots))
+    scale = Scale(root, mode)
+    bed_octave = -2 if variant == "box" else -1
+    track = audio.silence(DURATION)
+
+    bed = audio.silence(DURATION)
+    bar = REVEAL / len(PROGRESSION)
+    sections = [(i * bar, bar, deg) for i, deg in enumerate(PROGRESSION)]
+    sections.append((REVEAL, DURATION - REVEAL, 0))
+    for i, (start, length, degree) in enumerate(sections):
+        level = 0.2 + 0.1 * i / len(PROGRESSION)
+        notes = scale.chord(degree, 3, octave=bed_octave)
+        for midi in notes:
+            hz = float(audio.midi_to_hz(midi))
+            attack = 0.5 if i == 0 else 1.2
+            held = audio.pad(hz, length + 0.6, level, attack, 2.5, brightness=0.3)
+            audio.add(bed, held, start - (0 if i == 0 else 0.6), circular=False)
+            upper = float(audio.midi_to_hz(midi + 12))
+            if second == "strings":
+                sound = audio.strings(upper, length + 0.6, 0.55 * level, 1.4, 2.5, 0.3)
+            else:
+                sound = audio.choir(upper, length + 0.6, 0.6 * level, 1.4, 2.5, "u")
+            audio.add(bed, sound, start - (0 if i == 0 else 0.6), circular=False)
+    track += audio.lowpass(bed, 2400.0, circular=False)
+
+    accents = audio.silence(DURATION)
+    count = 0
+    for k in range(3):
+        ends, d, _ = methods[k]
+        for i in range(SLOW):
+            length = 2 * np.sqrt(1 - d[i] ** 2)  # 0 .. 2 radii
+            degree = int(round((1 - length / 2) * 7))
+            x = float(ends[i, :, 0].mean())
+            note = voice(scale.hz(degree), 0.42)
+            audio.add(accents, audio.pan(note, 0.6 * x), times[k][i], circular=False)
+            count += 1
+        for j, n in enumerate(MILESTONES):
+            when = times[k][n - 1]
+            chord = scale.chord(PROGRESSION[min(int(when // bar), 3)], 3)
+            midi = chord[k] + 12 * (j // 2)
+            note = voice(float(audio.midi_to_hz(midi)), 0.34)
+            audio.add(accents, audio.pan(note, 0.4 * (k - 1)), when, circular=False)
+            count += 1
+    base = scale.hz(0, octave=-1)
+    for k, harmonic in enumerate(ANSWERS):
+        when = REVEAL + 0.25 * k + 0.15
+        note = voice(harmonic * base, 0.5)
+        audio.add(accents, audio.pan(note, 0.4 * (k - 1)), when, circular=False)
+        count += 1
+    accents = audio.lowpass(accents, 6000.0, circular=False)
+    accents = audio.delay(accents, 0.45, feedback=0.3, wet=0.22, circular=False)
+    track += accents
+    track = audio.highpass(track, 80.0, circular=False)
+    track = audio.reverb(track, rng, rt60=4.5, wet=0.4, tone=4200.0, circular=False)
+    logger.info(f"Soundtrack ({variant}): root {root} {mode}, {count} accents")
+    return audio.master(track, loop=False)
 
 
 if __name__ == "__main__":

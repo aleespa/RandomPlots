@@ -39,6 +39,10 @@ permalink. It uses the Instagram Graph API with credentials in `.env` (gitignore
 caption from the module docstring, needs status `music ok`, and sets the row to `posted`.
 The API only accepts a `video_url`, so the MP4 is served for ~1 min through a temporary
 `cloudflared` quick tunnel (installed via winget) at a secret path; it closes once fetched.
+Still images (feed posts and Stories) go through `tools.post_image <module>` the same way:
+dry run first, it posts the newest image in the module's output folder (the API takes JPEG
+only, so it writes a `_ig.jpg` copy), uses the module docstring as the feed caption, and
+leaves a `.posted.json` marker so an image is never posted twice.
 Never post on your own initiative or on a schedule.
 
 **The video comes first; music is second.** Add a soundtrack only once the picture is approved,
@@ -66,6 +70,9 @@ uv run black <path>                              # formatter (defaults, no confi
 uv run python -m tools.post_reel 2026-10-14 --dry-run  # caption + video checks for a scheduled Reel
 uv run python -m tools.post_reel 2026-10-14            # publish it to Instagram, row -> posted
 uv run python -m tools.post_reel 2026-11-21 --cover-seconds 12 --collab name  # grid cover + Collab invite (or COVER_SECONDS / COLLABORATORS in the script)
+uv run python -m tools.post_image lab.2026.1123_fibonacci --dry-run  # still image: caption + JPEG checks
+uv run python -m tools.post_image lab.2026.1123_fibonacci             # publish it as a feed post
+uv run python -m tools.post_image lab.2026.1123_fibonacci_story --story  # publish an image as a Story
 uv run python -m tools.reel_stats --last 30      # reach/watch/shares/saves per posted Reel + follows
 uv run python -m tools.add_hook 2026-12-24 --place     # place a Reel's HOOK line, contact sheet
 uv run python -m tools.add_hook 2026-12-24             # draw HOOK onto finished frames, keep the audio

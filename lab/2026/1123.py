@@ -32,6 +32,7 @@ from loguru import logger
 from scipy.special import exp1
 from scipy.special import zeta as real_zeta
 
+from common import audio
 from common.image_processing import ImageProcessingSettings
 from common.video import (
     FPS,
@@ -40,19 +41,20 @@ from common.video import (
     blit_mask,
     frame_count,
     hex_to_bgr,
-    hook_masks,
     latex_mask,
     render_frames,
     smoothstep,
 )
 
-DURATION = 34.0  # seconds
+DURATION = 36.0  # seconds
 FRAME_COUNT = frame_count(DURATION)
 
-HOOK = "Add waves. Get the primes."
-HOOK_Y = 270
+HOOK = "The Riemann Hypothesis"  # the title, on screen throughout
+HOOK_Y = 230  # the title
+SUBTITLE_Y = 312  # "the primes are made of waves", under the title
+CAPTION_Y = 385  # the explanation, two lines under the subtitle
 HOOK_COLOUR = "#f4f0e7"
-COVER_SECONDS = 19.5  # grid cover (tools.post_reel): the finished staircase
+COVER_SECONDS = 25.0  # grid cover (tools.post_reel): the staircase, every prime lit
 
 # dark: "paper" is the background, "ink" the curve and text
 PAPER = "#060912"
@@ -67,21 +69,97 @@ MOBIUS_TERMS = 8  # R(x^ρ) = Σ_m μ(m)/m Ei(ρ ln x / m), m ≤ this
 ZEROS = 1000  # waves used at most
 CACHE = Path("outputs") / "_cache"
 # the plot: x from 0 to 100 across, π from 0 to 26 up
-PLOT = (110, 990, 1300, 500)  # x0, x1, y(π=0), y(π=26)
+PLOT = (110, 990, 1390, 620)  # x0, x1, y(π=0), y(π=26)
 PI_TOP = 26.0
-WAVE_PANEL = (1400, 1570)  # y range of the newest-wave panel
+WAVE_PANEL = (1475, 1625)  # y range of the newest-wave panel
 SUPERSAMPLE = 2  # curves are drawn at this multiple of the frame size
 # phases (seconds)
-# the explanation: (start, end) of each caption, in seconds
-STAIRS = (0.0, 1.8)  # the true count, lit: it steps up by 1 at every prime
-GUESS = (1.8, 3.8)  # Riemann's smooth R(x) fades in
-ADD = (3.8, 4.6)  # now add one wave for each zero
-FIRST = (4.4, 10.0)  # waves 1-10 come in one at a time
-MANY = (10.0, 19.0)  # 10 -> 1000 waves
-PRIMES = (19.0, 23.5)  # each prime lights up on its step
-FORMULA = (24.0, 30.0)
-HOOK_END = 23.8
+STAIRS = (0.0, 2.8)  # the true count, lit: it steps up by 1 at every prime
+GUESS = (2.8, 5.6)  # Riemann's smooth R(x) fades in
+FIRST = (6.2, 13.2)  # waves 1-10 come in one at a time, 0.7 s each
+MANY = (13.2, 20.5)  # 10 -> 1000 waves
+PRIMES = (20.5, 24.5)  # each prime lights up on its step
+FORMULA = (25.5, 32.5)
 WAVE_IN = 0.45  # seconds for a wave to fade fully into the sum (first phase)
+# the explanation under the title: (start, end, [(LaTeX, colour[, size])]); colours
+# are names of the palette above
+CAPTIONS = [
+    (
+        -1.0,
+        STAIRS[1],
+        [
+            (r"$\mathrm{Count\ the\ primes\ up\ to\ }x{:}$", "red"),
+            (r"$\mathrm{the\ line\ steps\ up\ by\ 1\ at\ every\ prime}$", "ink"),
+        ],
+    ),
+    (
+        GUESS[0],
+        GUESS[1],
+        [
+            (r"$\mathrm{Riemann\text{'}s\ smooth\ guess\ }R(x){:}$", "ink"),
+            (r"$\mathrm{close{,}\ but\ it\ can\text{'}t\ see\ the\ primes}$", "ink"),
+        ],
+    ),
+    (
+        GUESS[1],
+        FIRST[1],
+        [
+            (r"$\mathrm{Now\ add\ one\ wave\ for\ each\ zero\ of\ }\zeta{:}$", "wave"),
+            (
+                r"$\mathrm{the\ zero\ }\frac{1}{2}+i\gamma\mathrm{\ gives\ a\ wave\ of\ frequency\ }\gamma$",
+                "ink",
+            ),
+        ],
+    ),
+    (
+        MANY[0],
+        17.0,
+        [
+            (r"$\mathrm{More\ zeros{,}\ more\ waves{:}}$", "wave"),
+            (r"$\mathrm{steps\ appear\ at\ 2{,}\ 3{,}\ 5{,}\ 7\ \ldots}$", "ink"),
+        ],
+    ),
+    (
+        17.0,
+        PRIMES[0],
+        [
+            (r"$\mathrm{With\ a\ thousand\ waves}$", "wave"),
+            (r"$\mathrm{it\ climbs\ by\ exactly\ 1\ at\ every\ prime}$", "ink"),
+        ],
+    ),
+    (
+        PRIMES[0],
+        FORMULA[0],
+        [
+            (r"$\mathrm{Every\ step\ is\ a\ prime{,}}$", "red"),
+            (r"$\mathrm{and\ every\ prime\ is\ a\ step}$", "ink"),
+        ],
+    ),
+    (
+        FORMULA[0],
+        29.0,
+        [
+            (r"$\pi(x)\ =\ R(x)\ -\ \sum_{\rho}\ R(x^{\rho})$", "ink", 48),
+            (r"$\mathrm{Riemann\text{'}s\ explicit\ formula{,}\ 1859}$", "muted"),
+        ],
+    ),
+    (
+        29.0,
+        FORMULA[1],
+        [
+            (r"$\mathrm{Every\ zero\ on\ the\ line\ }\frac{1}{2}{:}$", "red"),
+            (r"$\mathrm{every\ wave\ grows\ only\ like\ }\sqrt{x}$", "ink"),
+        ],
+    ),
+    (
+        FORMULA[1],
+        99.0,
+        [
+            (r"$\mathrm{The\ primes\ are\ as\ orderly\ as\ they\ can\ be}$", "ink"),
+            (r"$\mathrm{proved\ in\ November\ 2026}$", "red"),
+        ],
+    ),
+]
 
 MU = {1: 1, 2: -1, 3: -1, 4: 0, 5: -1, 6: 1, 7: -1, 8: 0, 9: 0, 10: 1}
 
@@ -180,6 +258,162 @@ def wave_count(seconds: float) -> float:
     return float(ZEROS)
 
 
+# --- soundtrack: ambient, in D like Parts 1 and 2, resolving on "proved" ---
+MUSIC = "glass"  # default; `--audio-only <tag>` picks "choir" or "zeros"
+KEY = 50  # D3
+QUALITY = {"maj": (0, 4, 7), "min": (0, 3, 7), "sus4": (0, 5, 7)}
+# (start s, root above D, quality, loudness): Bm G | D Bm G Asus4 while the waves
+# come in | D when the staircase is exact | G Asus4 | D, held, on "proved"
+CHORDS = [
+    (0.0, 9, "min", 0.30),
+    (STAIRS[1], 5, "maj", 0.32),  # G (5 above D)
+    (FIRST[0], 0, "maj", 0.36),
+    (FIRST[0] + 3.5, 9, "min", 0.38),
+    (MANY[0], 5, "maj", 0.40),
+    (16.9, 7, "sus4", 0.42),  # A sus4 (A is 7 above D)
+    (MANY[1], 0, "maj", 0.46),
+    (FORMULA[0], 5, "maj", 0.44),
+    (29.0, 7, "sus4", 0.46),
+    (FORMULA[1], 0, "maj", 0.60),
+]
+PENTATONIC = (0, 2, 4, 7, 9)  # D major pentatonic
+MILESTONES = (25, 50, 100, 250, 500, 1000)  # wave counts that chime
+
+
+def voice_lead(previous, pitch_classes, low=57, high=76):
+    """Each upper voice moves to the nearest chord tone, avoiding doubled notes."""
+    options = [n for n in range(low, high + 1) if n % 12 in pitch_classes]
+    voices, used = [], set()
+    for prev in previous:
+        ranked = sorted(options, key=lambda n: (n % 12 in used, abs(n - prev)))
+        voices.append(ranked[0])
+        used.add(ranked[0] % 12)
+    return voices
+
+
+def pentatonic_above(midi: float, floor: int) -> int:
+    """The nearest D-major-pentatonic note to `midi` that is above `floor`."""
+    notes = [
+        KEY + 12 * o + d
+        for o in range(-1, 6)
+        for d in PENTATONIC
+        if KEY + 12 * o + d > floor
+    ]
+    return min(notes, key=lambda n: abs(n - midi))
+
+
+def arrival(k: int) -> float:
+    """When the k-th wave (1-based) starts to enter the sum."""
+    if k <= 10:
+        return FIRST[0] + (k - 1) * (FIRST[1] - FIRST[0]) / 10
+    u = np.log(k / 10.0) / np.log(ZEROS / 10.0)  # wave_count = 10 * 100^smoothstep
+    lo, hi = 0.0, 1.0
+    for _ in range(40):  # invert smoothstep by bisection
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if smoothstep(mid) < u else (lo, mid)
+    return MANY[0] + lo * (MANY[1] - MANY[0])
+
+
+def tone(freq: float, start: float, end: float, velocity: float) -> np.ndarray:
+    """A pure sine from `start` to `end` with slow swells (the zeros variant). Mono."""
+    t = np.arange(int((DURATION - start) * audio.SAMPLE_RATE)) / audio.SAMPLE_RATE
+    rise = np.clip(t / 1.2, 0, 1)
+    fall = np.clip(1 - (t - (end - start)) / 3.0, 0, 1)
+    shape = (0.5 - 0.5 * np.cos(np.pi * rise)) * (0.5 - 0.5 * np.cos(np.pi * fall))
+    return velocity * shape * np.sin(2 * np.pi * freq * t)
+
+
+def soundtrack(variant: str, rng: np.random.Generator) -> np.ndarray:
+    """
+    Ambient, one-shot, in D. A soft pad bed (bass on the root, three voice-led upper
+    voices) follows CHORDS, opening up (brighter) as waves are added and resolving to
+    D major, with a high octave, on "proved in November 2026".
+
+    "glass": each of the first ten waves rings a soft bell as it enters, its pitch the
+    zero's height as an interval above the first (12 log2(γ_k/γ_1) semitones), snapped
+    upwards onto the D-major pentatonic, so higher zeros ring higher; quiet high chimes
+    when the wave count passes 25, 50, 100, 250, 500 and 1000; a faint bell for each
+    prime as it lights, climbing the scale. "choir": the same, with an "oo" choir
+    doubling the upper voices and a vibraphone (motor off) for the bells. "zeros": no
+    bells for the waves; every zero up to the 150th sounds as a pure tone at
+    D3 · γ_k/γ_1, entering with its wave and quieter as k grows (k^-0.75), so the
+    inharmonic cluster is the sum being built; it dissolves into the D-major chord when
+    the staircase is exact; the primes ring as in "glass".
+    """
+    track = audio.silence(DURATION)
+    gammas = zero_heights()
+    upper = [59, 62, 66]
+    for i, (start, root, quality, loud) in enumerate(CHORDS):
+        end = CHORDS[i + 1][0] if i + 1 < len(CHORDS) else DURATION
+        last = i + 1 == len(CHORDS)
+        pcs = {(KEY + root + q) % 12 for q in QUALITY[quality]}
+        upper = voice_lead(upper, pcs)
+        bass = KEY - 12 + root if root <= 7 else KEY - 24 + root
+        notes = [(bass, 1.0)] + [(n, 0.7) for n in upper]
+        if last:
+            notes.append((upper[-1] + 12, 0.35))
+        length = (DURATION - start) if last else (end - start + 0.6)
+        n_waves = max(wave_count(start), 1.0)
+        bright = 0.15 + 0.4 * np.log10(n_waves) / 3.0 + (0.1 if last else 0.0)
+        for midi, weight in notes:
+            hz = float(audio.midi_to_hz(midi))
+            if variant == "zeros" and FIRST[0] <= start < MANY[1] and midi != bass:
+                weight *= 0.45  # the zeros carry the middle of the piece
+            sound = audio.pad(
+                hz,
+                length,
+                velocity=loud * weight,
+                attack=2.5 if start == 0 else (0.8 if last else 1.6),
+                release=2.0 if not last else 3.0,
+                brightness=bright,
+                detune=6.0,
+            )
+            audio.add(track, sound, start, circular=False)
+            if variant == "choir" and midi != bass:
+                voice = audio.choir(hz, length, velocity=0.4 * loud * weight, vowel="u")
+                audio.add(track, voice, start, circular=False)
+
+    def ring(midi, when, velocity, position=0.0):
+        hz = float(audio.midi_to_hz(min(midi, 96)))
+        if variant == "choir":
+            note = audio.vibraphone(hz, velocity=velocity, length=4.0, tremolo=0.0)
+        else:
+            note = audio.bell(hz, velocity=velocity, length=4.0)
+        audio.add(track, audio.pan(note, position), when, circular=False)
+
+    if variant == "zeros":
+        f0 = float(audio.midi_to_hz(KEY))
+        for k in range(1, 151):
+            freq = f0 * gammas[k - 1] / gammas[0]
+            mono = tone(freq, arrival(k), MANY[1] + 0.3, 0.05 / k**0.75)
+            audio.add(
+                track,
+                audio.pan(mono, 0.5 * np.sin(1.3 * k)),
+                arrival(k),
+                circular=False,
+            )
+    else:
+        floor = KEY + 11
+        for k in range(10):  # the first ten waves
+            semis = 12 * np.log2(gammas[k] / gammas[0])
+            midi = pentatonic_above(KEY + 12 + semis, floor)
+            floor = midi
+            ring(midi, arrival(k + 1), 0.26, 0.3 * np.sin(1.7 * k))
+        for j, n in enumerate(MILESTONES):  # the count passing milestones
+            ring(KEY + 36 + PENTATONIC[j % 5], arrival(n), 0.12, 0.4 * (-1) ** j)
+    primes = primes_below(int(X_MAX))
+    step = (PRIMES[1] - PRIMES[0]) / len(primes)
+    for k in range(len(primes)):
+        degree = k // 3
+        midi = KEY + 19 + PENTATONIC[degree % 5] + 12 * (degree // 5)
+        ring(midi, PRIMES[0] + k * step, 0.10, 0.35 * np.sin(2.1 * k))
+
+    track = audio.delay(track, 0.42, feedback=0.3, wet=0.18, circular=False)
+    track = audio.reverb(track, rng, rt60=4.0, wet=0.4, circular=False)
+    audio.fade(track, 0.01, 1.0)  # out with the picture's fade
+    return audio.master(track, loop=False)
+
+
 def generate(settings: ImageProcessingSettings = None):
     """
     Riemann's explicit formula for the prime-counting function,
@@ -190,17 +424,23 @@ def generate(settings: ImageProcessingSettings = None):
     wave table are cached in outputs/_cache; partial sums are cumulative, so a frame
     with N(t) waves is one row plus a fraction of the next.
 
-    0-4.4 s: the explanation (the true staircase lit, then R(x) fading in over it,
-    then "add one wave for each zero"). 4.4-10 s: waves 1-10 fade in one at a time (each over 0.45 s), the newest drawn
-    alone in a panel under the plot (normalised) with its zero and frequency. 10-19 s: N grows as
-    10 * 100^smoothstep(u) to 1000. 19-23.5 s: each prime's step corner lights in red
-    with its label. 24-30 s: the formula; then the closing lines. The true staircase
-    is a faint red ghost throughout.
+    The title and subtitle stay on screen throughout, with a two-line caption under them
+    for each step (CAPTIONS). 0-5.6 s: the true staircase lit, then R(x) fading in over it.
+    6.2-13.2 s: waves 1-10 fade in one at a time (each over 0.45 s), the newest drawn
+    alone in a panel under the plot (normalised) with its zero and frequency. 13.2-20.5 s:
+    N grows as 10 * 100^smoothstep(u) to 1000. 20.5-24.5 s: each prime's step corner
+    lights in red with its label, and the count of them stays. 25.5-32.5 s: the explicit
+    formula and the hypothesis; then the close. The true staircase is a faint red ghost
+    throughout.
 
     Rendering: cv2 on a thread pool, curves drawn at 2x and averaged down, text as
     LaTeX masks built once. Frames are pure functions of t.
     """
     settings = settings or ImageProcessingSettings(1)
+    if settings.audio_only:  # the soundtrack needs none of the picture's arrays
+        track = soundtrack(settings.audio_tag or MUSIC, settings.audio_rng)
+        settings.save_video(fps=FPS, crf=18, audio=track)
+        return
 
     x = np.linspace(X_MIN, X_MAX, SAMPLES)
     gammas = zero_heights()
@@ -296,9 +536,25 @@ def generate(settings: ImageProcessingSettings = None):
     del big
 
     # --- text, built once ---
-    hook_lines = hook_masks(HOOK)
     halo_light = lambda m: halo(m, 7, 2.2)
-    hook_halos = [halo_light(m) for m in hook_lines]
+    title = latex_mask(r"$\mathrm{The\ Riemann\ Hypothesis}$", 64)
+    title_halo = halo_light(title)
+    subtitle = latex_mask(r"$\mathrm{the\ primes\ are\ made\ of\ waves}$", 42)
+    palette = {"ink": ink, "red": red, "wave": blue, "muted": muted}
+    captions = [
+        (
+            start,
+            end,
+            [
+                (
+                    latex_mask(line[0], line[2] if len(line) > 2 else 40),
+                    palette[line[1]],
+                )
+                for line in lines
+            ],
+        )
+        for start, end, lines in CAPTIONS
+    ]
     axis_labels = [
         (latex_mask(r"$x$", 40), px1 + 14, py0 - 22),
         (latex_mask(r"$\pi(x)$", 40), px0 - 20, py1 - 56),
@@ -323,66 +579,13 @@ def generate(settings: ImageProcessingSettings = None):
         )
         for k in range(10)
     }
-    intro = [  # (window, [(mask, colour)]) under the plot, before the waves
-        (
-            STAIRS,
-            [
-                (latex_mask(r"$\mathrm{Count\ the\ primes\ up\ to\ }x{:}$", 44), red),
-                (
-                    latex_mask(
-                        r"$\mathrm{the\ line\ steps\ up\ by\ 1\ at\ every\ prime}$", 40
-                    ),
-                    ink,
-                ),
-            ],
-        ),
-        (
-            GUESS,
-            [
-                (
-                    latex_mask(
-                        r"$\mathrm{Riemann\text{'}s\ smooth\ guess\ }R(x){:}$", 44
-                    ),
-                    ink,
-                ),
-                (
-                    latex_mask(
-                        r"$\mathrm{close{,}\ but\ it\ can\text{'}t\ see\ the\ primes}$",
-                        40,
-                    ),
-                    ink,
-                ),
-            ],
-        ),
-        (
-            ADD,
-            [
-                (latex_mask(r"$\mathrm{Now\ add\ one\ wave}$", 44), blue),
-                (latex_mask(r"$\mathrm{for\ each\ zero\ of\ }\zeta$", 44), blue),
-            ],
-        ),
-    ]
     prime_masks = [latex_mask(rf"$\mathrm{{{p}}}$", 30) for p in primes]
     primes_count = latex_mask(rf"$\mathrm{{{len(primes)}\ primes\ below\ 100}}$", 46)
-    formula = [
-        latex_mask(r"$\pi(x)\ =\ R(x)\ -\ \sum_{\rho}\ R(x^{\rho})$", 54),
-        latex_mask(
-            r"$\mathrm{one\ wave\ for\ every\ zero\ }\rho=\frac{1}{2}+i\gamma$", 40
-        ),
-    ]
-    rh_lines = [
-        latex_mask(
-            r"$\mathrm{On\ the\ line\ }\frac{1}{2}\mathrm{{,}\ every\ wave\ grows\ only\ like\ }\sqrt{x}$",
-            40,
-        ),
-        latex_mask(r"$\mathrm{the\ primes\ are\ as\ orderly\ as\ they\ can\ be}$", 40),
-    ]
-    close_lines = [
-        latex_mask(r"$\mathrm{The\ primes\ are\ made\ of\ waves}$", 52),
-        latex_mask(r"$\mathrm{Part\ 3\ of\ 3\ \cdot\ @random\_plot}$", 34),
-    ]
+    credit = latex_mask(r"$\mathrm{@random\_plot}$", 36)  # below the plot at the end
     halos = {
-        id(m): halo_light(m) for m in formula + rh_lines + close_lines + [primes_count]
+        id(m): halo_light(m)
+        for m in [credit, primes_count, subtitle]
+        + [m for _, _, lines in captions for m, _ in lines]
     }
 
     def text(image, mask, x0, y0, colour, alpha, anchor="centre"):
@@ -466,14 +669,6 @@ def generate(settings: ImageProcessingSettings = None):
                 "centre",
             )
 
-        # the explanation under the plot
-        for (start, end), lines in intro:
-            a = window(seconds, start - (0.6 if start == 0 else 0.0), end, 0.3)
-            yy = WAVE_PANEL[0] + 20
-            for mask, colour in lines:
-                blit_mask(image, mask, WIDTH // 2, yy, colour, a, "centre")
-                yy += mask.shape[0] + 16
-
         # the newest wave's zero (first phase)
         if FIRST[0] <= seconds < FIRST[1] + 0.4:
             k = min(int(np.ceil(c)) - 1, 9)
@@ -485,7 +680,7 @@ def generate(settings: ImageProcessingSettings = None):
         a_count = window(seconds, FIRST[0] - 0.3, FORMULA[0], 0.5)
         if a_count > 0:
             m = count_masks[shown_count(c)]
-            y0 = 420
+            y0 = py1 - 60  # above the plot, right
             blit_mask(image, m, px1 - m.shape[1], y0, ink, a_count)
 
         # primes light up on their steps
@@ -518,39 +713,30 @@ def generate(settings: ImageProcessingSettings = None):
                 WIDTH // 2,
                 WAVE_PANEL[0] + 30,
                 red,
-                window(seconds, PRIMES[1] - 0.3, FORMULA[0], 0.4),
+                window(seconds, PRIMES[1] - 0.3, 99, 0.4),  # stays to the end
             )
 
-        # top text: the hook, then the formula, then the close
-        a_hook = window(seconds, -1.0, HOOK_END, 0.6)
-        if a_hook > 0:
-            yy = HOOK_Y
-            for mask, g in zip(hook_lines, hook_halos):
-                blit_mask(image, g, WIDTH // 2, yy - 14, paper, 0.8 * a_hook, "centre")
-                blit_mask(image, mask, WIDTH // 2, yy, ink, a_hook, "centre")
-                yy += int(mask.shape[0] * 1.25)
-        a_formula = window(seconds, FORMULA[0], 99, 0.6)
-        if a_formula > 0:
-            yy = 250
-            for mask in formula:
-                text(image, mask, WIDTH // 2, yy, ink, a_formula)
-                yy += mask.shape[0] + 18
-            a_rh = window(seconds, FORMULA[0] + 1.6, FORMULA[1], 0.5)
-            yy = WAVE_PANEL[0]
-            for mask in rh_lines:
-                text(image, mask, WIDTH // 2, yy, ink, a_rh)
-                yy += mask.shape[0] + 14
-        a_close = window(seconds, FORMULA[1], 99, 0.6)
-        if a_close > 0:
-            yy = WAVE_PANEL[0]
-            for mask, colour in zip(close_lines, (red, ink)):
-                text(image, mask, WIDTH // 2, yy, colour, a_close)
-                yy += mask.shape[0] + 18
+        # the title throughout, and under it the caption for this moment
+        pad = (title_halo.shape[0] - title.shape[0]) // 2
+        blit_mask(image, title_halo, WIDTH // 2, HOOK_Y - pad, paper, 0.8, "centre")
+        blit_mask(image, title, WIDTH // 2, HOOK_Y, ink, 1.0, "centre")
+        text(image, subtitle, WIDTH // 2, SUBTITLE_Y, blue, 1.0)
+        for start, end, lines in captions:
+            a = window(seconds, start, end, 0.4)
+            if a <= 0:
+                continue
+            yy = CAPTION_Y
+            for mask, colour in lines:
+                text(image, mask, WIDTH // 2, yy, colour, a)
+                yy += mask.shape[0] + 12
+        a_close = window(seconds, FORMULA[1] + 0.5, 99, 0.6)
+        text(image, credit, WIDTH // 2, WAVE_PANEL[0] + 100, muted, a_close)
         fade = 1 - smoothstep(np.clip((seconds - (DURATION - 0.5)) / 0.5, 0, 1))
         return np.clip(image * fade + paper * (1 - fade), 0, 255)
 
     render_frames(settings, render, FRAME_COUNT)
-    settings.save_video(fps=FPS, crf=18)
+    track = soundtrack(MUSIC, settings.audio_rng)
+    settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 
 

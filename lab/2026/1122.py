@@ -50,8 +50,9 @@ from common.video import (
 DURATION = 30.0  # seconds
 FRAME_COUNT = frame_count(DURATION)
 
-HOOK = "Only one line ever hits zero"
-HOOK_Y = 270
+HOOK = "The Riemann Hypothesis"  # the title, on screen throughout
+HOOK_Y = 240  # the title
+CAPTION_Y = 340  # the explanation, two lines under the title
 HOOK_COLOUR = "#f4f0e7"
 COVER_SECONDS = 15.0  # grid cover (tools.post_reel): every loop through the centre
 
@@ -62,7 +63,7 @@ MUTED = "#8a8494"
 # the curve, coloured by t from 0 to T_END
 PALETTE = ["#ffd37a", "#ffa463", "#ff6f91", "#c86bfa", "#7b8cff"]
 
-ORIGIN = (370.0, 1150.0)  # screen position of 0 in the ζ-plane
+ORIGIN = (370.0, 1190.0)  # screen position of 0 in the ζ-plane
 SCALE = 150.0  # px per unit of ζ
 T_START = 8.0  # the curve is already this far along at frame 0
 T_FIRST = 50.5  # the trace phase ends past the 10th zero (49.77)
@@ -75,10 +76,54 @@ SWEEP = (9.0, 21.0)  # Re(s) swings twice; every loop hits 0 only at Re(s) = 1/2
 ONWARD = (21.0, 26.0)  # the pen runs on to T_END, all zeros through the centre
 HOOK_END = 20.8
 FLASH = 0.45  # seconds a hit flash lasts
+CAPTIONS = [
+    (
+        -1.0,
+        4.2,
+        r"$\mathrm{Put\ }s=\frac{1}{2}+it\mathrm{\ into\ the\ zeta\ function\ }\zeta(s)$",
+        r"$\mathrm{and\ draw\ where\ it\ lands\ as\ }t\mathrm{\ grows}$",
+        "ink",
+    ),
+    (
+        4.2,
+        9.0,
+        r"$\mathrm{Each\ time\ the\ curve\ passes\ through\ the\ centre{,}}$",
+        r"$\zeta(s)=0{:}\ \mathrm{a\ zero\ of\ the\ zeta\ function}$",
+        "gold",
+    ),
+    (
+        9.0,
+        15.0,
+        r"$\mathrm{Now\ move\ off\ the\ line{:}\ Re}(s)\mathrm{\ from\ }0.35\mathrm{\ to\ }0.65$",
+        r"$\mathrm{every\ loop\ misses\ the\ centre}$",
+        "ink",
+    ),
+    (
+        15.0,
+        21.0,
+        r"$\mathrm{Only\ on\ the\ line\ \ Re}(s)=\frac{1}{2}$",
+        r"$\mathrm{does\ the\ curve\ ever\ touch\ zero}$",
+        "gold",
+    ),
+    (
+        21.0,
+        26.0,
+        r"$\mathrm{Every\ zero\ lies\ on\ this\ line{.}}$",
+        r"$\mathrm{That\ is\ the\ Riemann\ hypothesis{.}}$",
+        "gold",
+    ),
+    (
+        26.0,
+        99.0,
+        r"$\mathrm{posed\ in\ 1859}$",
+        r"$\mathrm{proved\ in\ November\ 2026}$",
+        "gold",
+    ),
+]
 SUPERSAMPLE = 2  # the curve is drawn at this multiple of the frame size
 LINE_PX = 2.5  # curve width in output pixels
 # the strip of the critical strip at the top: t across, Re(s) from 0 (bottom) to 1 (top)
-STRIP = (90, 960, 470, 580)  # x0, x1, y0, y1
+STRIP = (90, 960, 545, 655)  # x0, x1, y0, y1
 
 
 def zeta(s: np.ndarray, terms: int = 40, corrections: int = 10) -> np.ndarray:
@@ -299,11 +344,20 @@ def generate(settings: ImageProcessingSettings = None):
         return sy1 - (sy1 - sy0) * sigma
 
     # --- text, built once ---
-    hook_lines = hook_masks(HOOK)
-    hook_halos = [
-        np.clip(cv2.GaussianBlur(np.pad(m, 14), (0, 0), 7) * 2.2, 0, 1)
-        for m in hook_lines
+    title = latex_mask(r"$\mathrm{The\ Riemann\ Hypothesis}$", 64)
+    title_halo = halo(title, 7, 2.2)
+    captions = [
+        (
+            start,
+            end,
+            [
+                (latex_mask(one, 40), ink),
+                (latex_mask(two, 40), gold if colour == "gold" else ink),
+            ],
+        )
+        for start, end, one, two, colour in CAPTIONS
     ]
+    caption_halos = {id(m): halo(m) for _, _, lines in captions for m, _ in lines}
 
     def readout(label_tex, values):
         """Each 'label value' typeset as one LaTeX line (one baseline, true spacing),
@@ -331,20 +385,14 @@ def generate(settings: ImageProcessingSettings = None):
     )
     line_label = latex_mask(r"$\mathrm{Re}(s)=\frac{1}{2}$", 24)
     t_label = latex_mask(r"$t\ \to$", 32)
-    onward_text = latex_mask(r"$\mathrm{every\ zero{,}\ on\ the\ same\ line}$", 50)
-    end_lines = [
-        (latex_mask(r"$\mathrm{Riemann\ hypothesis{,}\ 1859}$", 46), ink),
-        (latex_mask(r"$\mathrm{proved\ in\ November\ 2026}$", 56), gold),
-    ]
     next_lines = [
         latex_mask(r"$\mathrm{Part\ 3\ tomorrow}$", 38),
         latex_mask(r"$\mathrm{the\ primes\ are\ made\ of\ waves}$", 38),
     ]
     credit = latex_mask(r"$\mathrm{@random\_plot}$", 36)
-    halos = {
-        id(m): halo(m)
-        for m in [onward_text, credit] + [m for m, _ in end_lines] + next_lines
-    }
+    halos = {id(m): halo(m) for m in [credit] + next_lines}
+
+    halos.update(caption_halos)
 
     def text(image, mask, x, y, colour, alpha, anchor="centre", backing=0.7):
         if alpha <= 0:
@@ -368,7 +416,7 @@ def generate(settings: ImageProcessingSettings = None):
         # axes through 0
         axis = tuple(float(v) * 0.35 for v in muted)
         cv2.line(image, (40, int(oy)), (WIDTH - 40, int(oy)), axis, 1, cv2.LINE_AA)
-        cv2.line(image, (int(ox), 700), (int(ox), 1600), axis, 1, cv2.LINE_AA)
+        cv2.line(image, (int(ox), 740), (int(ox), 1640), axis, 1, cv2.LINE_AA)
 
         # the curve, coloured by t; a ghost of the σ = 1/2 curve during the sweep.
         # Drawn at SUPERSAMPLE x the size and averaged down, for smooth lines.
@@ -545,32 +593,21 @@ def generate(settings: ImageProcessingSettings = None):
                 right=True,
             )
 
-        # top text: the hook, then the run-on line, then the close
-        a_hook = window(seconds, -1.0, HOOK_END, 0.6)
-        if a_hook > 0:
-            y = HOOK_Y
-            for mask, g in zip(hook_lines, hook_halos):
-                blit_mask(
-                    image, g, WIDTH // 2, y - 14, (0, 0, 0), 0.6 * a_hook, "centre"
-                )
-                blit_mask(image, mask, WIDTH // 2, y, ink, a_hook, "centre")
-                y += int(mask.shape[0] * 1.25)
-        text(
-            image,
-            onward_text,
-            WIDTH // 2,
-            HOOK_Y + 20,
-            ink,
-            window(seconds, ONWARD[0] + 0.3, ONWARD[1] + 0.2, 0.5),
-        )
-        a_end = window(seconds, ONWARD[1], 99, 0.6)
-        if a_end > 0:
-            y = HOOK_Y
-            for mask, colour in end_lines:
-                text(image, mask, WIDTH // 2, y, colour, a_end)
-                y += mask.shape[0] + 20
+        # the title throughout, and under it the caption for this moment
+        pad = (title_halo.shape[0] - title.shape[0]) // 2
+        blit_mask(image, title_halo, WIDTH // 2, HOOK_Y - pad, (0, 0, 0), 0.6, "centre")
+        blit_mask(image, title, WIDTH // 2, HOOK_Y, ink, 1.0, "centre")
+        for start, end, lines in captions:
+            a = window(seconds, start, end, 0.4)
+            if a <= 0:
+                continue
+            y = CAPTION_Y
+            for mask, colour in lines:
+                text(image, mask, WIDTH // 2, y, colour, a)
+                y += mask.shape[0] + 12
+        if seconds >= ONWARD[1]:
             a_next = window(seconds, ONWARD[1] + 1.2, 99, 0.6)
-            y = 1560
+            y = 1655  # below the curve
             for mask in next_lines:
                 text(
                     image,
