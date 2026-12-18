@@ -1,31 +1,33 @@
 """
-A Square Wheel That Rolls Smoothly
+The Hole in Escher's Print Gallery
 
-A square wheel can roll as smoothly as a round one, if the road is right. Its
-road is a row of upside-down catenaries, the curve a hanging chain makes:
-y = −r·cosh(x/r). Watch the dashed lines: every axle glides perfectly level.
+The Droste effect, Escher's way: a picture that contains itself, spiralling in
+forever. Escher's 1956 Print Gallery twists a town into the gallery that shows
+it, but he could not draw the centre and left a blank hole there.
 
-Every regular polygon has a road of its own. More sides mean smaller bumps,
-until the circle's road is flat. Only the triangle fails: its corners would dig
-into the next bump. Square-wheeled tricycles really ride on roads like this,
-at New York's Museum of Mathematics.
+In 2003 Hendrik Lenstra and Bart de Smit found the rule behind it. Take a
+picture holding a copy of itself four times smaller, and bend it with a
+conformal map from complex analysis, z ↦ z^α, α = 1 − i·ln 4 / 2π. Angles
+survive, but once around the centre now takes you one picture deeper. The
+frames never close: they form one endless spiral, and the hole fills itself in.
 
-Listen: each wheel plucks a harp whenever a corner settles into a dip, the
-square lowest and slowest, over a slow chord that moves with the words. The
-circle never plucks.
+Listen: strings and a soft choir hold slow chords, and a music-box bell rings
+each time a frame's corner crosses the same circle.
 
-Made with Python, NumPy & OpenCV. Sound synthesized in NumPy.
-#squarewheel #catenary #mathart #generativeart #randomplots
+Made with Python & PyTorch. Sound synthesized in NumPy.
+#drosteeffect #complexanalysis #mathart #generativeart #randomplots
 """
 
 import gc
 import math
 
-import cv2
 import numpy as np
+import torch
+import torch.nn.functional as F
 from loguru import logger
 
 from common import audio
+from common.gpu import select_device
 from common.image_processing import ImageProcessingSettings
 from common.music import Scale
 from common.video import (
@@ -34,335 +36,309 @@ from common.video import (
     WIDTH,
     blit_mask,
     frame_count,
-    hex_to_bgr,
     latex_mask,
+    palette_lut,
     render_frames,
-    smoothstep,
 )
 
-DURATION = 15.0  # seconds, a one-shot
+# Opening line over the first 3 s, drawn by render_frames.
+HOOK = "The hole Escher couldn't fill"
+HOOK_Y = 470
+HOOK_COLOUR = "#f4f0e7"
+
+DURATION = 15.0  # seconds, one exact loop
 FRAME_COUNT = frame_count(DURATION)
+
+# --- The picture and the map ----------------------------------------------------
+SCALE = 4.0  # each picture holds a copy SCALE times smaller
+L = math.log(SCALE)
+TWIST = L / (2.0 * math.pi)  # alpha = 1 - i * TWIST: one turn = one picture deeper
+LEVELS = 2  # pictures zoomed through per loop (whole, so the loop closes)
+SHIFT0 = 0.35  # where in the zoom the loop starts, in pictures
+UNIT = WIDTH / 2  # output pixels per unit of z
+FRAME_OUT = 1.3  # the frame runs from |z'|_inf = 1 (the hole) to FRAME_OUT
 SS = 2  # supersampling
-SHIFT = 2  # cv2 fixed-point bits for sub-pixel drawing
 
-BACKGROUND = "#f4f0e7"
-INK = "#2a2723"
-GROUND = "#e4dccb"
-SIDES = (4, 5, 6, 8, 0)  # 0 = the circle
-COLOURS = ("#c8553d", "#d99a2b", "#4f8a83", "#3d5a80", "#7b4b94")
+# --- Palette ----------------------------------------------------------------------
+WALL = "#0f2c2e"  # bottle-green gallery wall
+TRELLIS = "#2c5a52"
+DOTS = "#8a6a32"
+LAMP = "#f3c77a"  # warm light above each frame
+GOLD = ("#2a1a08", "#6b4718", "#b9822f", "#e6b65a", "#fff0c4")
+WIRE = "#3b2a14"
+TEXT = "#f4ead2"
+MEAN = "#2a3a2c"  # what the infinitely small centre averages to
 
-APOTHEM = 104.0  # px: every wheel's inradius r, so all roads share y = -r cosh(x/r)
-AXLE_X = 600.0  # px: the camera follows the wheels, the road scrolls
-GROUND_DEPTH = 28.0  # px of ground under the deepest dip
-LANE_GAP = 50.0
-TEXT_BAND = 300  # px at the top kept for text
-TRAIL = 560.0  # px of road behind each wheel over which its marked corner is traced
+# --- Text -------------------------------------------------------------------------
+TITLE = r"$\mathrm{A\ picture\ inside\ itself}$"
+FORMULA = rf"$z\ \mapsto\ z^{{\,1\,-\,\frac{{i\,\ln {SCALE:.0f}}}{{2\pi}}}}$"
+TITLE_Y, FORMULA_Y = 150, 1660
 
-SQUARE_SIDES_ROLLED = 7.5  # the square rolls this many sides from frame 0 to rest
-CRUISE_END, REST = 12.2, 13.8  # s: constant speed, then ease to rest
-FADE = 0.35  # s fade to the background at the very end
-
-PHASES = (  # (start, end, words) of the top line
-    (0.0, 5.0, r"$\mathrm{A\ square\ wheel\ can\ roll\ smoothly}$"),
-    (5.0, 10.0, r"$\mathrm{on\ a\ road\ of\ upturned\ hanging\ chains}$"),
-    (10.0, 99.0, r"$\mathrm{Every\ polygon\ has\ its\ own\ road}$"),
-)
-FORMULA = r"$y = -r\,\cosh\frac{x}{r}$"
-
-BEDS = ("strings", "choir")  # --audio-only tag picks one
-BED = "strings"
-ROOTS = range(55, 61)  # G3 .. C4, major key
-CHORDS = ((0, 0.0), (5, 5.0), (3, 10.0), (0, REST))  # (degree, start s): I vi IV I
+# --- Soundtrack -------------------------------------------------------------------
+SOUND = "swell"  # "swell" (strings, choir, music-box bells) or "lofi" (pad, Rhodes)
+BED_ROOTS = range(52, 58)  # E3 .. A3: the chords' root
+PROGRESSION = (0, 1, 5, 4)  # in lydian: I, II, vi, V, one chord per quarter loop
+CORNER_RADIUS = 420  # px: a bell rings as a frame corner crosses this circle
 
 
-def lane_period(n: int) -> float:
-    """Road period of an n-gon of inradius r: 2 r asinh(tan(pi/n)), 0 for the circle."""
-    return 2.0 * APOTHEM * math.asinh(math.tan(math.pi / n)) if n else 0.0
+def _rgb(colour):
+    return np.array([int(colour[i : i + 2], 16) / 255.0 for i in (1, 3, 5)])
 
 
-def circumradius(n: int) -> float:
-    return APOTHEM / math.cos(math.pi / n) if n else APOTHEM
+def _cover(d, aa):
+    """Coverage of a shape with signed distance d (negative inside), edge width aa."""
+    return (0.5 - d / aa).clamp(0.0, 1.0)
 
 
-def position(seconds):
-    """Distance rolled (px) at time `seconds`: constant speed, then a smooth stop."""
-    period = lane_period(4)
-    speed = SQUARE_SIDES_ROLLED * period / (0.5 * (CRUISE_END + REST))
-    end = 2 * period * 10  # rest with the square flat on top of a bump
-    start = end - speed * 0.5 * (CRUISE_END + REST)
-    s = np.asarray(seconds, float)
-    u = np.clip((s - CRUISE_END) / (REST - CRUISE_END), 0.0, 1.0)
-    eased = CRUISE_END + (REST - CRUISE_END) * (u - u**3 + 0.5 * u**4)
-    return start + speed * np.where(s < CRUISE_END, s, eased)
+def _segment(px, py, ax, ay, bx, by):
+    """Distance from points to the segment a-b."""
+    dx, dy = bx - ax, by - ay
+    h = (((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0)
+    return torch.hypot(px - ax - h * dx, py - ay - h * dy)
 
 
-def wheel_angle(x, n):
+def _text_layer():
+    """Full-frame alpha of the on-screen LaTeX (title and formula), built once."""
+    layer = np.zeros((HEIGHT, WIDTH, 3), np.float32)
+    blit_mask(layer, latex_mask(TITLE, 62), WIDTH // 2, TITLE_Y, (1, 1, 1), 1, "centre")
+    blit_mask(
+        layer, latex_mask(FORMULA, 96), WIDTH // 2, FORMULA_Y, (1, 1, 1), 1, "centre"
+    )
+    return layer[..., :1]
+
+
+def corner_events():
     """
-    Rotation (radians, counter-clockwise, y up) of an n-gon rolled a distance x on its
-    road: whole sides done plus the road's tangent angle at the contact point.
+    (t, corner, x) for every frame corner crossing CORNER_RADIUS during the loop,
+    t in [0, 1), from the same closed form as the picture. A corner of the frame,
+    at log z' = log(FRAME_OUT·√2) + i(π/4 + jπ/2) + nL in the picture, sits at
+    log z = (log z' + shift(t)) / α on screen, shift(t) = (LEVELS·t + SHIFT0)·L;
+    the copies n of one corner cross the circle 1 / LEVELS of a loop apart.
     """
-    if not n:
-        return -x / APOTHEM
-    period = lane_period(n)
-    k = np.round(x / period)
-    u = x - k * period
-    return -2.0 * np.pi * k / n - np.arctan(np.sinh(u / APOTHEM))
+    alpha = complex(1.0, -TWIST)
+    target = math.log(CORNER_RADIUS / UNIT)
+    events = []
+    for j in range(4):
+        u0 = math.log(FRAME_OUT * math.sqrt(2.0)) + 1j * (math.pi / 4 + j * math.pi / 2)
+        speed = (LEVELS * L / alpha).real  # d Re(log z) / dt
+        t0 = (target - ((u0 + SHIFT0 * L) / alpha).real) / speed
+        for n in range(-LEVELS - 2, LEVELS + 2):
+            t = t0 - n / LEVELS
+            if 0.0 <= t < 1.0:
+                w = (u0 + n * L + (LEVELS * t + SHIFT0) * L) / alpha
+                events.append((t, j, math.cos(w.imag)))
+    return sorted(events)
 
 
-def road_depth(x, n):
-    """How far below the axle the road lies at road position x (px, down positive)."""
-    if not n:
-        return np.full_like(x, APOTHEM)
-    period = lane_period(n)
-    u = x - np.round(x / period) * period
-    return APOTHEM * np.cosh(u / APOTHEM)
-
-
-def dip_times(n):
-    """Seconds at which a corner of the n-gon settles into a dip of its road."""
-    if not n:
-        return np.array([])
-    period = lane_period(n)
-    grid = np.linspace(0.0, DURATION, 30001)
-    x = position(grid)
-    first = math.ceil(x[0] / period - 0.5)
-    last = math.floor(x[-1] / period - 0.5)
-    cusps = (np.arange(first, last + 1) + 0.5) * period
-    return np.interp(cusps, x, grid)
-
-
-def lanes_layout():
-    """Axle heights of the lanes, stacked under the text band and centred."""
-    heights = [2 * circumradius(n) + GROUND_DEPTH for n in SIDES]
-    total = sum(heights) + LANE_GAP * (len(SIDES) - 1)
-    top = TEXT_BAND + (HEIGHT - 40 - TEXT_BAND - total) / 2
-    axles = []
-    for n, h in zip(SIDES, heights):
-        axles.append(top + circumradius(n))
-        top += h + LANE_GAP
-    return axles
+def soundtrack(kind, rng):
+    """
+    Ambient, loop-periodic (everything circular). A bed of four chords in lydian,
+    one per quarter loop (I, II, vi, V, so V leads back into I at the seam): "swell"
+    holds them on strings with a soft "u" choir an octave up; "lofi" on a dark pad
+    with a Rhodes stroke at each change. Over it, one struck note per frame corner
+    crossing the circle CORNER_RADIUS (4 per picture, 8 a loop): a music-box bell
+    ("swell") or a Rhodes note ("lofi"), the j-th tone of the chord sounding for
+    corner j, panned by the corner's x. A tempo-free delay and a long room.
+    """
+    root = int(rng.choice(BED_ROOTS))
+    scale = Scale(root, "lydian")
+    track = audio.silence(DURATION)
+    span = DURATION / len(PROGRESSION)
+    hz = lambda midi: float(audio.midi_to_hz(midi))
+    for i, degree in enumerate(PROGRESSION):
+        start = i * span - 0.6  # swell in a little early, overlap the release
+        chord = scale.chord(degree, 3, octave=1)
+        bass = scale.note(degree, 0)
+        if kind == "swell":
+            for midi in chord:
+                audio.add(
+                    track, audio.strings(hz(midi), span, 0.32, 1.4, 2.2, 0.35), start
+                )
+            audio.add(track, audio.strings(hz(bass), span, 0.30, 1.4, 2.2, 0.2), start)
+            for midi in chord:
+                voice = audio.choir(hz(midi + 12), span, 0.12, 1.6, 2.4, vowel="u")
+                audio.add(track, voice, start)
+        else:
+            for midi in chord + [bass]:
+                audio.add(track, audio.pad(hz(midi), span, 0.28, 1.2, 2.2, 0.3), start)
+            for k, midi in enumerate(chord):
+                stroke = audio.rhodes(hz(midi), 0.35, length=3.5)
+                audio.add(track, audio.pan(stroke, 0.3 * (k - 1)), i * span + 0.03 * k)
+    events = corner_events()
+    for t, j, x in events:
+        when = t * DURATION
+        degree = PROGRESSION[int(when // span) % len(PROGRESSION)]
+        tones = scale.chord(degree, 4, octave=2)
+        if kind == "swell":
+            note = audio.bell(hz(tones[j]), 0.42, length=5.0)
+        else:
+            note = audio.rhodes(hz(tones[j] - 12), 0.5, length=4.0)
+        audio.add(track, audio.pan(note, 0.6 * x), when)
+    track = audio.highpass(track, 70.0)
+    if kind == "lofi":
+        track = audio.lowpass(track, 3800.0)
+    track = audio.delay(track, DURATION / 24, feedback=0.35, wet=0.2)
+    track = audio.reverb(track, rng, rt60=5.0, wet=0.45, tone=4500.0)
+    logger.info(f"Soundtrack {kind}: root {root}, {len(events)} corner bells")
+    return audio.master(track)
 
 
 def generate(settings: ImageProcessingSettings = None):
     """
-    Roads and wheels (Hall & Wagon, 1992), as a 15 s one-shot. A regular n-gon of
-    inradius r rolls without slipping on a road of upside-down catenary arcs
-    y = -r cosh(u/r), |u| <= r asinh(tan(pi/n)), repeated with period
-    L_n = 2 r asinh(tan(pi/n)); the arc length of half an arc, r tan(pi/n), is half a
-    side, and the axle stays exactly at height 0, directly above the contact point.
-    The wheel's angle after rolling a distance x is -(2 pi k / n) - atan(sinh(u/r))
-    with k = round(x / L_n), u = x - k L_n: the side lies along the road's tangent.
+    The Droste effect of Escher's Print Gallery (Lenstra & de Smit, 2003), as a loop.
 
-    Five lanes share r = 104 px and the same rolled distance x(t): square, pentagon,
-    hexagon, octagon and the circle on a flat road. The camera follows the wheels
-    (the road scrolls); x(t) is constant speed until 12.2 s, then a C1 ease to rest at
-    13.8 s with the square flat on a bump, a 1.2 s rest and a 0.35 s fade. Each frame
-    is closed form in t: dashed axle lines anchored to the road, and the trace of one
-    marked corner, evaluated at the distances rolled over the last 560 px. Drawn with
-    cv2 at 2x and downsampled, on a thread pool. The top line of LaTeX text changes at
-    5 s and 10 s; the formula and the lane labels hold. The picture uses no randomness.
+    The picture: in coordinates z' it is a gallery wall (bottle green, a diamond
+    trellis, a warm lamp glow, the shadow of the outer frame) with a gold frame on
+    the square ring 1 <= |z'|_inf <= FRAME_OUT (mitred mouldings, Lambert-shaded
+    from the top left), a wire, a nail and a brass plate; the hole |z'|_inf < 1
+    holds the same picture SCALE = 4 times smaller. So the picture is invariant
+    under z' -> z'·4, and in u = log z' it is doubly periodic, with periods
+    L = ln 4 and 2πi.
 
-    Soundtrack (ambient, one-shot, from the same x(t)): a slow bed, I-vi-IV-I with
-    the home chord landing as the wheels stop, of strings (posted, --seed 0) or a "o"
-    choir with a pad (the "choir" tag). A harp pluck each time a corner of a polygon
-    settles into a dip (x = (k + 1/2) L_n), a chord tone of the current chord, lower for
-    fewer sides and quieter for shallower dips; the lanes join the music one by one
-    with the words (square from the start, pentagon at 5 s, hexagon and octagon at
-    10 s), a rolled harp chord on the rest. The circle never plucks.
+    The map: a screen point z goes to u = α·log z + shift(t), α = 1 − i·L/2π, then
+    to the fundamental ring by subtracting kL, k = floor(log|e^u|_inf / L), and
+    z' = e^u. α sends the screen's period 2πi to 2πi + L, a period of the picture,
+    so the image is single-valued and conformal: once round the centre is one
+    picture deeper, the frames are a single spiral. shift(t) = (LEVELS·t + SHIFT0)·L
+    zooms through LEVELS = 2 pictures per loop, a whole number of periods, so the
+    loop closes exactly. Edges are antialiased analytically with the pixel's
+    footprint in z', |dz'/dz|·dz = |z'|·|α|/|z|·dz, and detail fades to the mean
+    colour where it falls below a pixel (the centre); plus 2x supersampling.
+    Per-pixel on the GPU (torch), render_frames(parallel=False). Static LaTeX:
+    a title and the map.
+
+    The picture uses no randomness, so every --seed draws the same frames.
+    Soundtrack (`soundtrack`, see there): the posted one is "swell" with --seed 0
+    (the default; settings.audio_rng picks the root and the room). An --audio-only
+    tag "swell" or "lofi" picks that version; any other tag plays SOUND.
     """
     settings = settings or ImageProcessingSettings(1)
-    background = np.array(hex_to_bgr(BACKGROUND), np.float32)
-    ink, ground = hex_to_bgr(INK), hex_to_bgr(GROUND)
-    axles = lanes_layout()
+    device = select_device()
+    logger.info(f"Droste: scale {SCALE}, twist {TWIST:.4f}, {LEVELS} pictures a loop")
 
-    # Text, typeset once.
-    words = [(a, b, latex_mask(tex, 50)) for a, b, tex in PHASES]
-    formula = latex_mask(FORMULA, 58)
-    labels = [
-        latex_mask(r"$n = %d$" % n if n else r"$n \to \infty$", 40) for n in SIDES
-    ]
+    def colour(c):
+        return torch.tensor(_rgb(c), device=device, dtype=torch.float32)
 
-    sx = np.arange(0, WIDTH + 2, 2, dtype=np.float64)  # road samples, screen px
-    scale = SS * (1 << SHIFT)
+    wall, trellis, dots, lamp, wire, mean, text = (
+        colour(c) for c in (WALL, TRELLIS, DOTS, LAMP, WIRE, MEAN, TEXT)
+    )
+    gold_lut = torch.tensor(palette_lut(GOLD, 512), device=device)
 
-    def pts(x, y):
-        return np.round(np.stack([x, y], -1) * scale).astype(np.int32)
+    # Screen grid, log z, and the parts of the map that don't depend on t.
+    h, w = HEIGHT * SS, WIDTH * SS
+    ys = (h / 2 - (torch.arange(h, device=device) + 0.5)) / (SS * UNIT)
+    xs = ((torch.arange(w, device=device) + 0.5) - w / 2) / (SS * UNIT)
+    y, x = torch.meshgrid(ys, xs, indexing="ij")
+    log_r = 0.5 * torch.log(x * x + y * y + 1e-12)
+    theta = torch.atan2(y, x)
+    u_re0 = log_r + TWIST * theta  # alpha * log z, alpha = 1 - i TWIST
+    u_im = theta - TWIST * log_r
+    cos_u, sin_u = torch.cos(u_im), torch.sin(u_im)
+    square = torch.log(torch.maximum(cos_u.abs(), sin_u.abs()))  # log of |.|_inf / |.|
+    # Footprint of one supersample in z' per unit |z'|: |alpha| / (|z| SS UNIT).
+    foot0 = math.hypot(1.0, TWIST) / (torch.exp(log_r) * SS * UNIT)
+    del ys, xs, y, x, theta
 
-    def blend(colour, a):
-        """colour faded towards the background by 1 - a."""
-        return tuple(float(c * a + b * (1 - a)) for c, b in zip(colour, background))
+    # Screen-space vignette and text bands, and the text itself.
+    vy = torch.linspace(-1, 1, HEIGHT, device=device)[:, None]
+    vx = torch.linspace(-1, 1, WIDTH, device=device)[None, :]
+    shade = 1.0 - 0.35 * (vx**2 * 0.6 + vy**2 * 0.4)
+    band = 1.0 - 0.55 * (
+        torch.exp(-(((vy + 0.86) / 0.12) ** 2))
+        + torch.exp(-(((vy - 0.76) / 0.16) ** 2))
+    )
+    shade = (shade * band)[..., None]
+    text_alpha = torch.tensor(_text_layer(), device=device)
 
-    def draw_lane(image, n, axle, colour, x):
-        aa, sh = cv2.LINE_AA, SHIFT
-        radius = circumradius(n)
-        # Road: ground below the arcs, ink along them.
-        road_y = axle + road_depth(x + sx - AXLE_X, n)
-        bottom = axle + circumradius(n) + GROUND_DEPTH
-        outline = pts(sx, road_y)
-        poly = np.vstack([outline, pts(np.array([sx[-1], 0.0]), np.full(2, bottom))])
-        cv2.fillPoly(image, [poly], ground, aa, sh)
-        cv2.polylines(image, [outline], False, ink, 2 * SS, aa, sh)
-        # Axle line: dashes anchored to the road, so they scroll with it.
-        dash = 26.0
-        first = math.floor((x - AXLE_X) / dash)
-        for m in range(first, first + int(AXLE_X / dash) + 2):
-            if m % 2:
-                continue
-            a = max(m * dash - x + AXLE_X, 0.0)
-            b = min((m + 1) * dash - x + AXLE_X, AXLE_X)
-            if b > a:
-                cv2.line(
-                    image,
-                    tuple(pts(np.array(a), np.array(axle))),
-                    tuple(pts(np.array(b), np.array(axle))),
-                    blend(colour, 0.85),
-                    2 * SS,
-                    aa,
-                    sh,
-                )
-        # Trace of the marked corner over the last TRAIL px rolled.
-        offset = -np.pi / 2 + (np.pi / n if n else 0.0)
-        back = np.linspace(x - TRAIL, x, 240)
-        angle = wheel_angle(back, n) + offset
-        trace = pts(
-            AXLE_X + back - x + radius * np.cos(angle), axle - radius * np.sin(angle)
+    light = np.array([-0.45, 0.55, 1.0])
+    light /= np.linalg.norm(light)
+    lx, ly, lz = (float(v) for v in light)
+
+    def picture(X, Y, fw):
+        """RGB of the picture at z' = X + iY (1 <= |z'|_inf < SCALE), edge width fw."""
+        ax, ay = X.abs(), Y.abs()
+        m = torch.maximum(ax, ay)
+        detail = (1.0 - fw / 0.02).clamp(0.0, 1.0)[..., None]  # fades out sub-pixel
+        # Wall: lamp glow above the frame, the outer frame's shadow near m = SCALE.
+        glow = torch.exp(-((X / 1.1) ** 2) - ((Y - FRAME_OUT - 0.55) / 0.75) ** 2)
+        lip = (m - (SCALE - 0.3)).clamp(0.0, 0.3) / 0.3
+        img = wall * (0.8 + 0.45 * glow - 0.55 * lip**2)[..., None]
+        img = img + 0.18 * glow[..., None] * lamp
+        # Diamond trellis wallpaper with a dot in every diamond.
+        P = 0.22
+        a, c = (X + Y) / P, (X - Y) / P
+        line = torch.minimum((a - a.round()).abs(), (c - c.round()).abs()) * P / 1.414
+        cov = _cover(line - 0.0045, fw)[..., None] * detail
+        img = img + (trellis - img) * cov * 0.55
+        dot = torch.hypot(a - a.floor() - 0.5, c - c.floor() - 0.5) * P / 1.414
+        cov = _cover(dot - 0.014, fw)[..., None] * detail
+        img = img + (dots - img) * cov * 0.6
+        # Drop shadow of this picture's frame, then the wire and the nail.
+        sm = torch.maximum((X - 0.05).abs(), (Y + 0.07).abs())
+        drop = 1.0 - ((sm - FRAME_OUT + 0.04) / 0.16).clamp(0.0, 1.0)
+        img = img * (1.0 - 0.6 * drop)[..., None]
+        top = FRAME_OUT - 0.04
+        nail_y = FRAME_OUT + 0.5
+        for sx in (-1.0, 1.0):
+            d = _segment(X, Y, sx * 0.72 * FRAME_OUT, top, 0.0, nail_y)
+            img = img + (wire - img) * _cover(d - 0.006, fw)[..., None]
+        nail = torch.hypot(X, Y - nail_y)
+        img = img + (gold_lut[400] - img) * _cover(nail - 0.022, fw)[..., None]
+        # Brass plate under the frame.
+        py = -(FRAME_OUT + 0.2)
+        qx, qy = (X.abs() - 0.28).clamp(min=0), ((Y - py).abs() - 0.065).clamp(min=0)
+        plate = torch.hypot(qx, qy) + torch.minimum(
+            torch.maximum(X.abs() - 0.28, (Y - py).abs() - 0.065), torch.zeros_like(X)
         )
-        chunks = 12
-        for c in range(chunks):
-            part = trace[c * 20 : (c + 1) * 20 + 1]
-            cv2.polylines(
-                image, [part], False, blend(colour, (c + 1) / chunks), 2 * SS, aa, sh
-            )
-        # The wheel.
-        angle = float(wheel_angle(np.array(x), n)) + offset
-        centre = pts(np.array(AXLE_X), np.array(axle))
-        if n:
-            a = angle + 2 * np.pi * np.arange(n) / n
-            corners = pts(AXLE_X + radius * np.cos(a), axle - radius * np.sin(a))
-            cv2.fillPoly(image, [corners], blend(colour, 0.8), aa, sh)
-            for corner in corners:
-                cv2.line(image, tuple(centre), tuple(corner), colour, SS, aa, sh)
-            cv2.polylines(image, [corners], True, colour, 3 * SS, aa, sh)
-        else:
-            cv2.circle(
-                image,
-                tuple(centre),
-                int(radius * scale),
-                blend(colour, 0.8),
-                -1,
-                aa,
-                sh,
-            )
-            for j in range(6):
-                a = angle + np.pi * j / 3
-                end = pts(AXLE_X + radius * np.cos(a), axle - radius * np.sin(a))
-                cv2.line(image, tuple(centre), tuple(end), colour, SS, aa, sh)
-            cv2.circle(
-                image, tuple(centre), int(radius * scale), colour, 3 * SS, aa, sh
-            )
-        mark = pts(AXLE_X + radius * np.cos(angle), axle - radius * np.sin(angle))
-        cv2.circle(image, tuple(mark), 9 * scale, ink, -1, aa, sh)
-        cv2.circle(image, tuple(centre), 7 * scale, ink, -1, aa, sh)
-
-    canvas = np.empty((HEIGHT * SS, WIDTH * SS, 3), np.uint8)
-    canvas[:] = hex_to_bgr(BACKGROUND)
-    ink_f = np.array(ink, np.float32)
+        brass = gold_lut[(330 + 120 * (Y - py) / 0.065).clamp(0, 511).long()]
+        rim = _cover(-plate - 0.012, fw)[..., None]
+        brass = brass * (0.7 + 0.3 * rim)
+        img = img + (brass - img) * _cover(plate, fw)[..., None]
+        # The frame: mouldings across q in [0, 1], a mitre on each diagonal.
+        q = ((m - 1.0) / (FRAME_OUT - 1.0)).clamp(0.0, 1.0)
+        bead = ((q - 0.06) / 0.38).clamp(0.0, 1.0)
+        outer = ((q - 0.78) / 0.22).clamp(0.0, 1.0)
+        slope = (
+            1.7 * torch.cos(math.pi * bead) * ((q > 0.06) & (q < 0.44))
+            + 0.25
+            * torch.sin(2 * math.pi * (q - 0.44) / 0.34)
+            * ((q >= 0.44) & (q < 0.78))
+            + 1.4 * torch.cos(math.pi * outer) * (q >= 0.78)
+            - 1.2 * (q <= 0.06)
+        )
+        horizontal = ay >= ax
+        nx = torch.where(horizontal, torch.zeros_like(X), torch.sign(X))
+        ny = torch.where(horizontal, torch.sign(Y), torch.zeros_like(Y))
+        lambert = (-slope * (nx * lx + ny * ly) + lz) / torch.sqrt(1 + slope * slope)
+        tone = (lambert.clamp(0.0, 1.0) ** 1.6) * 0.92 + 0.02
+        tone = tone + 0.25 * lambert.clamp(0.0, 1.0) ** 18  # a little glint
+        gold = gold_lut[(tone.clamp(0, 1) * 511).long()]
+        mitre = ((ax - ay).abs() / 1.414 - 0.004) / fw
+        gold = gold * (0.55 + 0.45 * mitre.clamp(0.0, 1.0))[..., None]
+        inside = _cover(m - FRAME_OUT, fw)[..., None]
+        img = img + (gold - img) * inside
+        # Below a pixel, everything is the average colour.
+        far = ((fw - 0.02) / 0.06).clamp(0.0, 1.0)[..., None]
+        return img + (mean - img) * far
 
     def render(frame):
-        seconds = frame / (FRAME_COUNT - 1) * DURATION
-        x = float(position(seconds))
-        big = canvas.copy()
-        for n, axle, colour in zip(SIDES, axles, COLOURS):
-            draw_lane(big, n, axle, hex_to_bgr(colour), x)
-        image = cv2.resize(big, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
-        image = image.astype(np.float32)
-        for a, b, mask in words:
-            alpha = float(
-                smoothstep((seconds - a) / 0.4) * smoothstep((b - seconds) / 0.4)
-            )
-            if a == 0.0:
-                alpha = float(smoothstep((b - seconds) / 0.4))
-            if alpha > 0:
-                blit_mask(image, mask, WIDTH // 2, 92, ink_f, alpha, "centre")
-        blit_mask(image, formula, WIDTH // 2, 178, ink_f, 1.0, "centre")
-        for label, axle, colour in zip(labels, axles, COLOURS):
-            y = int(axle - label.shape[0] / 2)
-            blit_mask(image, label, 945, y, hex_to_bgr(colour), 1.0, "centre")
-        fade = float(smoothstep((DURATION - seconds) / FADE))
-        if fade < 1:
-            image = fade * image + (1 - fade) * background
-        return image
+        t = frame / FRAME_COUNT  # loop: [0, 1)
+        u_re = u_re0 + (LEVELS * t + SHIFT0) * L
+        k = torch.floor((u_re + square) / L)
+        radius = torch.exp(u_re - k * L)
+        X, Y = radius * cos_u, radius * sin_u
+        img = picture(X, Y, radius * foot0)
+        img = F.avg_pool2d(img.permute(2, 0, 1)[None], SS)[0].permute(1, 2, 0)
+        img = img * shade
+        img = img + (text - img) * text_alpha
+        return (img.clamp(0, 1) ** (1 / 1.0)) * 255.0
 
-    render_frames(settings, render, FRAME_COUNT)
-    bed = settings.audio_tag if settings.audio_tag in BEDS else BED
-    track = soundtrack(bed, settings.audio_rng)
+    render_frames(settings, render, FRAME_COUNT, parallel=False, rgb=True, hook=HOOK, hook_y=HOOK_Y, hook_colour=HOOK_COLOUR)
+    tag = getattr(settings, "audio_tag", "")
+    kind = tag if tag in ("swell", "lofi") else SOUND
+    track = soundtrack(kind, settings.audio_rng)
     settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
-
-
-def soundtrack(bed, rng):
-    """
-    Ambient one-shot (nothing wraps). The bed holds I, vi, IV, then the home chord I
-    from the moment the wheels stop, with a low root under each; strings, or a soft
-    "o" choir over a pad. On top, the harp: one pluck per corner settling into a dip,
-    a tone of the chord sounding at that moment, the square lowest. Lanes join with
-    the words; a rolled harp chord as the wheels come to rest.
-    """
-    root = int(rng.choice(ROOTS))
-    scale = Scale(root, "major")
-    sr = audio.SAMPLE_RATE
-    track = audio.silence(DURATION)
-
-    def chord_at(seconds):
-        return [d for d, start in CHORDS if start <= seconds][-1]
-
-    # The bed.
-    bounds = [start for _, start in CHORDS] + [DURATION]
-    for (degree, start), end in zip(CHORDS, bounds[1:]):
-        length = end - start + (0.9 if end < DURATION else 0.0)
-        tones = scale.chord(degree, 3)
-        for i, midi in enumerate(tones):
-            hz = float(audio.midi_to_hz(midi))
-            if bed == "strings":
-                held = audio.strings(hz, length, 0.30, attack=1.2, release=1.8)
-            else:
-                held = audio.choir(hz, length, 0.26, attack=1.4, release=2.0)
-                held = held + audio.pad(hz, length, 0.16, attack=1.4, release=2.0)
-            audio.add(track, held, start - (0.0 if start == 0 else 0.6), False)
-        low = float(audio.midi_to_hz(tones[0] - 12))
-        audio.add(
-            track,
-            audio.strings(low, length, 0.18, attack=1.5, release=2.0),
-            max(start - 0.6, 0.0),
-            False,
-        )
-    track = audio.highpass(track, 85.0, circular=False)
-    track = audio.lowpass(track, 3200.0, circular=False)
-
-    # The harp.
-    joins = {4: 0.0, 5: 5.0, 6: 10.0, 8: 10.0}
-    lane = {4: 0, 5: 1, 6: 2, 8: 3}
-    pans = {4: -0.35, 5: 0.35, 6: -0.15, 8: 0.2}
-    plucks = 0
-    for n in SIDES[:-1]:
-        depth = circumradius(n) - APOTHEM  # how deep its dips are
-        velocity = 0.18 + 0.9 * depth / (circumradius(4) - APOTHEM) * 0.32
-        for when in dip_times(n):
-            if when < joins[n] or when > REST + 0.05:
-                continue
-            tones = scale.chord(chord_at(when), 4, octave=1)
-            midi = tones[lane[n]] - (12 if n == 4 else 0)
-            note = audio.pluck(float(audio.midi_to_hz(midi)), round(velocity, 3), 3.0)
-            audio.add(track, audio.pan(note, pans[n]), when, False)
-            plucks += 1
-    for j, midi in enumerate(scale.chord(0, 5, octave=0)):
-        note = audio.pluck(float(audio.midi_to_hz(midi + 12)), 0.42 - 0.04 * j, 4.0)
-        audio.add(track, audio.pan(note, -0.4 + 0.2 * j), REST + 0.09 * j, False)
-
-    track = audio.delay(track, 0.48, feedback=0.3, wet=0.16, circular=False)
-    track = audio.reverb(track, rng, rt60=4.5, wet=0.4, tone=4200.0, circular=False)
-    logger.info(f"Soundtrack ({bed}): root {root}, {plucks} harp plucks, {sr} Hz")
-    return audio.master(track, loop=False)
 
 
 if __name__ == "__main__":

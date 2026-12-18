@@ -13,7 +13,7 @@ on their profiles too once they accept). Without the flags, a script's module-le
 `COVER_SECONDS = 12.0` and `COLLABORATORS = ["name"]` constants are used if present.
 
 The row's date picks everything: the script `lab/<YYYY>/<MMDD>.py` (its module docstring is
-the caption, plus a "Tomorrow: <next title>" line added here), the video `outputs/<YYYYMMDD>/<YYYYMMDD>.mp4`, and the `SCHEDULE.md` row whose
+the caption, posted as is: no line naming the next Reel, since the schedule changes), the video `outputs/<YYYYMMDD>/<YYYYMMDD>.mp4`, and the `SCHEDULE.md` row whose
 status becomes `posted`.
 
 The Instagram-login API only takes a `video_url`, so while a post is processing the MP4 is
@@ -33,6 +33,7 @@ Credentials live in `.env` at the repo root (gitignored):
 
 import argparse
 import ast
+from collections import deque
 import datetime as dt
 import json
 import mimetypes
@@ -251,11 +252,14 @@ def file_handler(video: Path, secret: str):
     return Handler, route
 
 
-def public_head(host, path):
-    """HEAD https://host/path, resolving `host` with Cloudflare DNS-over-HTTPS."""
+DOH_RESOLVERS = ("https://cloudflare-dns.com/dns-query", "https://dns.google/resolve")
+
+
+def public_head(host, path, resolver=DOH_RESOLVERS[0]):
+    """HEAD https://host/path, resolving `host` with a DNS-over-HTTPS `resolver`."""
     answer = request(
         "GET",
-        "https://cloudflare-dns.com/dns-query",
+        resolver,
         {"name": host, "type": "A"},
         headers={"accept": "application/dns-json"},
         timeout=10,
@@ -301,16 +305,28 @@ class tunnel:
         port = self.server.server_address[1]
 
         self.proc = subprocess.Popen(
-            [exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"],
+            # http2 (TCP 7844) instead of the default QUIC (UDP 7844): on networks that
+            # drop UDP the quick-tunnel URL is issued but never connects.
+            [
+                exe,
+                "tunnel",
+                "--no-autoupdate",
+                "--protocol",
+                "http2",
+                "--url",
+                f"http://127.0.0.1:{port}",
+            ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             text=True,
             errors="replace",
         )
         found = {}
+        self.log = deque(maxlen=40)
 
         def scan():  # cloudflared prints the URL to stderr; keep draining it after
             for line in self.proc.stderr:
+                self.log.append(line.rstrip())
                 m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
                 if m and "url" not in found:
                     found["url"] = m[0]
@@ -325,27 +341,43 @@ class tunnel:
 
         # The hostname takes a few seconds to exist. Check through public DNS: Windows
         # caches the "not found" from its first lookup, but Instagram's servers won't.
+        # Don't ask before the name can exist: a resolver caches the NXDOMAIN for up to
+        # a minute (trycloudflare.com's SOA minimum). Alternate two resolvers, which
+        # cache separately, so one early "not found" can't stall the check.
         host = urllib.parse.urlsplit(url).hostname
-        deadline = time.monotonic() + 90
+        path = urllib.parse.urlsplit(url).path
+        time.sleep(8)
+        deadline = time.monotonic() + 180
+        attempt, last = 0, None
         while True:
+            resolver = DOH_RESOLVERS[attempt % len(DOH_RESOLVERS)]
+            attempt += 1
             try:
-                if public_head(host, urllib.parse.urlsplit(url).path) == 200:
+                status = public_head(host, path, resolver)
+                if status == 200:
                     break
-            except (OSError, ValueError, KeyError, json.JSONDecodeError):
-                pass
+                last = f"HTTP {status}"
+            except (OSError, ValueError, KeyError, json.JSONDecodeError) as e:
+                last = f"{type(e).__name__}: {e}"
             if time.monotonic() > deadline:
-                raise SystemExit("Tunnel URL never became reachable")
-            time.sleep(2)
+                tail = "\n".join(self.log)
+                raise SystemExit(
+                    f"Tunnel URL never became reachable (last: {last})\n{tail}"
+                )
+            time.sleep(3)
         logger.info(f"Serving {self.video.name} at {found['url']}/...")
         return url
 
-    def __exit__(self, *exc):
+    def _stop_proc(self):
         if getattr(self, "proc", None) and self.proc.poll() is None:
             self.proc.terminate()
             try:
                 self.proc.wait(10)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+
+    def __exit__(self, *exc):
+        self._stop_proc()
         if getattr(self, "server", None):
             self.server.shutdown()
             self.server.server_close()
@@ -370,27 +402,6 @@ def set_status(date: dt.date, status: str):
     lines = SCHEDULE_PATH.read_text(encoding="utf-8").splitlines()
     lines[i] = "| " + " | ".join(cells) + " |"
     SCHEDULE_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
-def with_teaser(caption: str, date: dt.date) -> str:
-    """Add a 'tomorrow' line, naming the next scheduled Reel, above the "Made with" block.
-
-    Reels are mostly seen by non-followers, and few of them ever reach the profile; naming the
-    next post gives them a reason to follow. Built at post time so it tracks schedule changes.
-    """
-    rows = []
-    for line in SCHEDULE_PATH.read_text(encoding="utf-8").splitlines():
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) >= 6 and re.fullmatch(r"\d{4}-\d\d-\d\d", cells[0]):
-            rows.append((dt.date.fromisoformat(cells[0]), cells[-2]))
-    later = [(d, title) for d, title in sorted(rows) if d > date and title]
-    if not later:
-        return caption
-    when, title = later[0]
-    day = "Tomorrow" if when == date + dt.timedelta(days=1) else f"Next, on {when:%A}"
-    teaser = f"A new piece of maths every day. {day}: {title}."
-    *body, tail = caption.split("\n\n")
-    return "\n\n".join([*body, teaser, tail])
 
 
 def caption_for(script: Path) -> str:
@@ -571,7 +582,10 @@ def main():
     _, cells = schedule_row(date)
     title, status = cells[-2], cells[-1]
     script = ROOT / cells[-3].strip("`")
-    video = ROOT / "outputs" / date.strftime("%Y%m%d") / f"{date:%Y%m%d}.mp4"
+    # main.py's output folder: the module path minus its top package (lab/2026/1212_orion.py
+    # -> 20261212_orion), so a variant script posts its own render.
+    name = "".join(script.relative_to(ROOT).with_suffix("").parts[1:])
+    video = ROOT / "outputs" / name / f"{name}.mp4"
     logger.info(f"{date} {title or '(untitled)'}: status '{status}'")
 
     if status == "posted":
@@ -583,7 +597,7 @@ def main():
     if not video.exists():
         raise SystemExit(f"Missing {video}: run the full render first")
 
-    caption = with_teaser(caption_for(script), date)
+    caption = caption_for(script)
     summary, problems = probe(video)
     problems += check_caption(caption)
     extra = {}

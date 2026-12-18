@@ -1,43 +1,42 @@
 """
-The Pendulum Wave
+Spiral Arms Are a Traffic Jam
 
-Fifteen pendulums, let go together. The first swings 6 times in 15 seconds,
-the next 7, the next 8, and so on up to 20: fifteen harmonics of one slow
-beat. A pendulum wave is nothing more than that, and yet it dances.
+A spiral galaxy turning, and the surprise is that its spiral arms are not made of the
+same stars. Follow any bright star and it sails straight through the arms and out the
+other side. The stars move on; the spiral stays.
 
-They start in a line and peel apart into a travelling snake. At a third of
-the way, every third pendulum swings in step; at half way, every other one,
-two rows swinging against each other; at a quarter, every fourth. After
-exactly 15 seconds every pendulum has made a whole number of swings and
-they are back in line. The glowing string is the one smooth wave hidden in their
-positions. As it gets too fine for fifteen dots to show, it folds back into
-a slower one: aliasing, the same effect that makes wagon wheels spin
-backwards in films.
+Every star circles the centre on a slightly flattened orbit, an ellipse. Line all
+the ellipses up and the arms vanish. Turn each one a little further than the one
+inside it and they crowd together along two curves: the spiral arms. Stars slow
+down and bunch up there, like cars at a jam that never clears even though no car
+stays in it. Astronomers call this a density wave, and it is how galaxies keep
+their spirals for billions of years.
 
-Listen: every pendulum strikes a marimba bar at the end of each swing,
-longest lowest. Scattered they patter softly; whenever they fall into step,
-a chord rings out.
+φ(a) = k ln a: the tilt of an orbit grows with its size.
 
-Made with Python, NumPy & OpenCV. Sound synthesized in NumPy.
-#pendulumwave #harmonics #mathart #generativeart #randomplots
+Listen: a bamboo flute plays each time a highlighted star reaches the far end of
+its orbit, where it slows down in the jam, higher for the inner, faster stars,
+over a soft choir that drifts while the arms vanish and comes home when they
+return.
+
+Made with Python & PyTorch. Sound synthesized in NumPy.
+#densitywave #spiralgalaxy #patternformation #mathart #randomplots
 """
 
 import gc
 
-import cv2
 import numpy as np
-from loguru import logger
+import torch
 
 from common import audio
+from common.gpu import gaussian_kernel, blur, select_device, splat, wide_blur
 from common.image_processing import ImageProcessingSettings
 from common.music import STYLES, Scale
 from common.video import (
     FPS,
     HEIGHT,
     WIDTH,
-    blit_mask,
     frame_count,
-    hex_to_bgr,
     latex_mask,
     palette_lut,
     render_frames,
@@ -45,330 +44,323 @@ from common.video import (
 )
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = '15 pendulums. Nobody choreographed this.'
+HOOK = "The stars move. The spiral doesn't."
 HOOK_Y = 230
 HOOK_COLOUR = "#f4f0e7"
 
-DURATION = 15.0  # s: one loop, the time T in which every pendulum swings a whole number of times
+DURATION = 15.0  # seconds
 FRAME_COUNT = frame_count(DURATION)
+TAU = 2 * np.pi
 
-# --- The pendulums ---------------------------------------------------------------
-SWINGS = np.arange(6, 21)  # swings per loop, top to bottom
-CENTRE = 13  # the middle pendulum's swings: the common phase of the hidden wave
-COUNT = len(SWINGS)
+# Galaxy on screen.
+CENTRE = (WIDTH / 2, 860.0)
+SCALE_PX = 470.0  # pixels per unit of semi-major axis
+STARS = 160_000
+BULGE = 24_000
+FIELD = 1_500  # faint background stars
 
-# --- Layout (px, 1x) ---------------------------------------------------------------
-SS = 2  # supersampling
-CX, AMP = 560, 400  # centre of the swings and their amplitude
-ROW_TOP, ROW_BOTTOM = 300, 1580
-BOB_R = 25
-LABEL_X = 34  # the swing counts on the left
-TITLE_Y, SUBTITLE_Y = 70, 158
-FRACTION_Y, WORDS_Y = 1648, 1748
-TIMELINE_Y, TIMELINE_X = 1850, (150, 930)
+# Orbits: semi-major axis a in [A_MIN, A_MAX], tilt phi(a) = k ln(a / A_BAR) outside the
+# bar radius (aligned inside it), axis ratio b/a = 1 - ECC(a).
+A_MIN, A_MAX = 0.03, 1.08
+A_BAR = 0.13
+ECC = 0.3
+TWIST = 2.6  # k of the spiral
+DISC_SCALE = 0.32  # exponential disc scale length
+OMEGA = 0.11  # turns per second at a = 1 (flat rotation curve, omega ~ 1/a)
+OMEGA_CORE = 0.12  # softening of 1/a near the centre
+PATTERN = 0.018  # turns per second of the whole pattern
 
-# --- Motion details ----------------------------------------------------------------
-TRAIL = 0.10  # s of comet behind each bob
-TRAIL_POINTS = 10
-ECHOES = 7  # faint copies of the hidden wave, ECHO_DT apart, behind the live one
-ECHO_DT = 0.035  # s
-FRACTION_Q = 6  # moments t = p/q T with q <= FRACTION_Q are labelled
-FRACTION_WINDOW = 0.32  # s each side of the moment
+SCATTER_ECC = 0.035  # per-star spread of the axis ratio
+SCATTER_TILT = 0.07  # ... and of the orbit's tilt, rad
+# A tracer's head: a small disc of splats.
+HEAD = [
+    (dx, dy)
+    for dx in (-2, -1, 0, 1, 2)
+    for dy in (-2, -1, 0, 1, 2)
+    if dx * dx + dy * dy < 5
+]
 
-# --- Look --------------------------------------------------------------------------
-BACKGROUND = "#05060c"
-BOBS = ["#ffd36e", "#ffa25e", "#ff6f7d", "#e05ab8", "#9a6bff", "#5aa8ff", "#4fe3d0"]
-WAVE = "#bfe3ff"
-TRACK = "#1b2033"
-TEXT, TEXT_DIM = "#eef1fb", "#7d87a3"
-GLOW_SIGMA, GLOW_GAIN = 9.0, 1.1
+ELLIPSES = 26
+ELLIPSE_SAMPLES = 2400
+TRACERS = 9
+TRAIL = 1.6  # seconds of trail behind a tracer
+TRAIL_SAMPLES = 240
 
-# --- Sound -------------------------------------------------------------------------
-STYLE = "mallet_garden"  # marimba, major pentatonic
-STEP = np.cos(0.3)  # a pendulum within 0.3 rad of the right end counts as "in step"
+# Story (seconds): the ellipses appear, untwist into a bar, twist back to a spiral.
+ELLIPSE_IN = (3.6, 5.0)
+UNTWIST = (7.4, 9.6)
+RETWIST = (10.6, 12.9)
+ELLIPSE_OUT = (12.9, 13.9)
+# (tex, start, end) of the captions on screen
+LABELS = (
+    (r"$\mathrm{every\ star\ sails\ through\ the\ arms}$", 0.3, 4.0),
+    (r"$\mathrm{each\ one\ circles\ on\ an\ ellipse}$", 4.3, 7.4),
+    (r"$\mathrm{line\ them\ up\ and\ the\ arms\ vanish}$", 7.7, 10.4),
+    (r"$\mathrm{turn\ each\ a\ bit\ more\ and\ they\ return}$", 10.7, 13.0),
+    (r"$\mathrm{a\ traffic\ jam\ of\ stars}$", 13.3, 15.5),
+)
+LABEL_SIZE = 50
+LABEL_Y = 1560
+LABEL_FADE = 0.35
+
+# Soundtrack.
+STYLE = "bamboo_flute"  # common.music.STYLES
+FLUTE_LENGTH = 1.0  # s a flute note is held
+MIN_GAP = 0.22  # s between flute notes, at least
+END_NOTE = 13.3  # s: the closing low note, with the last caption
+# (chord degree, start, end) of the choir bed: home, suspended while unwound, home
+BED = ((0, 0.0, 7.6), (1, 7.4, 10.8), (0, 10.6, 13.6))
+
+BACKGROUND = "#03040a"
+# Disc colour from the core outwards: warm old stars to blue young ones.
+DISC = ("#ffd7a1", "#ffe9cf", "#dfe6ff", "#9fbcff", "#6f93ff")
+ELLIPSE_COLOUR = "#4fd6ff"
+TRACER_COLOUR = "#ffb86b"
+LABEL_COLOUR = "#e9ecf5"
 
 
-def positions(t):
-    """x of every bob (px) at loop time t (any real; period 1): AMP cos(2π n t)."""
-    return CX + AMP * np.cos(2 * np.pi * np.outer(np.atleast_1d(t), SWINGS))
+def _rgb(colour):
+    return [int(colour[i : i + 2], 16) / 255.0 for i in (1, 3, 5)]
 
 
-def hidden_wave(t, u):
+def twist(seconds):
+    """k(t): the spiral's twist, unwound to a bar and wound back up."""
+    down = smoothstep((seconds - UNTWIST[0]) / (UNTWIST[1] - UNTWIST[0]))
+    up = smoothstep((seconds - RETWIST[0]) / (RETWIST[1] - RETWIST[0]))
+    return TWIST * (1.0 - down + up)  # a scalar or an array, like `seconds`
+
+
+def ellipse_alpha(seconds):
+    rise = smoothstep((seconds - ELLIPSE_IN[0]) / (ELLIPSE_IN[1] - ELLIPSE_IN[0]))
+    fall = smoothstep((seconds - ELLIPSE_OUT[0]) / (ELLIPSE_OUT[1] - ELLIPSE_OUT[0]))
+    return float(rise * (1.0 - fall))
+
+
+def label_alpha(seconds, start, end):
+    rise = smoothstep((seconds - start) / LABEL_FADE)
+    fall = smoothstep((end - seconds) / LABEL_FADE)
+    return float(rise * fall)
+
+
+def angular_speed(a):
+    """Phase speed (rad/s) round an orbit of semi-major axis a: a flat rotation curve."""
+    return TAU * OMEGA / (a + OMEGA_CORE) * (1.0 + OMEGA_CORE)
+
+
+def tilt(a, k):
+    """Orientation of the orbit of size a: aligned in the bar, k ln(a / A_BAR) outside."""
+    return k * torch.log(torch.clamp(a / A_BAR, min=1.0))
+
+
+def orbit_xy(a, psi, k, seconds, ecc=ECC, offset=0.0):
     """
-    The slowest wave through the bobs at time t, over a continuous row index u
-    (u = 0 .. COUNT-1 are the bobs): AMP cos(2π CENTRE t + 2π w (u − mid)) with
-    w = t − round(t), the wavenumber folded into [−½, ½].
+    Screen position of a star at phase psi on the orbit of size a, at time `seconds`;
+    `ecc` and `offset` (extra tilt) give each star its own scatter about the wave.
     """
-    w = t - np.round(t)
-    mid = (COUNT - 1) / 2
-    return CX + AMP * np.cos(2 * np.pi * CENTRE * t + 2 * np.pi * w * (u - mid))
-
-
-def fractions():
-    """Every p/q in [0, 1) with q <= FRACTION_Q in lowest terms, as (p, q, value)."""
-    found = {}
-    for q in range(1, FRACTION_Q + 1):
-        for p in range(q):
-            if np.gcd(p, q) == 1:
-                found[(p, q)] = p / q
-    return sorted(((p, q, v) for (p, q), v in found.items()), key=lambda f: f[2])
-
-
-def soundtrack(rng):
-    """
-    Every pendulum strikes a marimba bar each time it reaches its right end, at
-    t = m / n for m = 0 .. n−1 (n its swings per loop): 195 strikes per loop. The
-    top (longest, slowest) pendulum plays the lowest note, each next one the next
-    degree of a major pentatonic scale, three octaves in all, panned by row.
-    Loudness follows how many pendulums are in step at that instant (within
-    0.3 rad of the right end, from the same closed form), so the scattered middle
-    patters softly and the alignments (all 15 at t = 0, the even half at ½ ...)
-    ring out as chords. A quiet pad holds the home chord underneath. Everything
-    is loop-periodic and circular.
-    """
-    style = STYLES[STYLE]
-    scale = Scale(int(rng.choice(style.roots)) - 12, style.mode)
-    track = audio.silence(DURATION)
-    strikes = 0
-    for i, n in enumerate(SWINGS):
-        freq = scale.hz(i)
-        side = 0.55 * (2 * i / (COUNT - 1) - 1)
-        for m in range(n):
-            t = m / n
-            together = int(np.count_nonzero(np.cos(2 * np.pi * SWINGS * t) > STEP))
-            velocity = 0.16 + 0.4 * ((together - 1) / (COUNT - 1)) ** 0.6
-            velocity *= 1.0 - 0.25 * i / (COUNT - 1)
-            note = style.voice(freq, float(velocity))
-            audio.add(track, audio.pan(note, side), t * DURATION)
-            strikes += 1
-    for midi in scale.chord(0, 3, octave=0):
-        bed = audio.pad(float(audio.midi_to_hz(midi)), DURATION, 0.16, 2.0, 2.0, 0.3)
-        audio.add(track, bed, 0.0)
-    logger.info(f"Soundtrack: {STYLE}, root {scale.root}, {strikes} strikes per loop")
-    return audio.master(style.room(track, rng))
+    b = a * (1.0 - ecc * torch.clamp(a / A_BAR, max=1.0) ** 0.5)
+    x, y = a * torch.cos(psi), b * torch.sin(psi)
+    angle = tilt(a, k) + offset + TAU * PATTERN * seconds
+    c, s = torch.cos(angle), torch.sin(angle)
+    px = CENTRE[0] + SCALE_PX * (c * x - s * y)
+    py = CENTRE[1] - SCALE_PX * (s * x + c * y)
+    return px, py
 
 
 def generate(settings: ImageProcessingSettings = None):
     """
-    A pendulum wave, as a seamless loop. Pendulum i (top to bottom) has
-    x_i(t) = CX + AMP cos(2π n_i t) with n_i = 6, 7, ..., 20 swings per loop
-    t ∈ [0, 1) (DURATION = 15 s), all released from the right end at t = 0:
-    integer harmonics of the loop, so it closes exactly. Across the rows the
-    phase is 2π CENTRE t + 2π (i − 7) t, a cosine wave in i of wavenumber t.
-    Sampled at integer i, that is the same as wavenumber w = t − round(t) in
-    [−½, ½] (aliasing), and the glowing string draws that folded wave over a
-    continuous i (it is continuous at t = ½ because sin(2π CENTRE ·½) = 0). At
-    t = p/q the wave repeats every q rows, so the bobs fall into q groups; those
-    moments (q <= FRACTION_Q) are labelled and marked on the timeline below.
+    A kinematic density wave (Lindblad, Kalnajs): stars on nested elliptical orbits.
 
-    Each frame is a pure function of t, drawn with cv2 at 2x on the thread pool:
-    dim echoes of the string at earlier times, a comet per bob (the closed form
-    at TRAIL_POINTS earlier times), shaded bobs coloured top to bottom, then a
-    downsample, a half-resolution Gaussian bloom and LaTeX labels built once
-    with latex_mask. Nothing is random in the picture: --seed only affects the
-    soundtrack (through settings.audio_rng: root note and reverb); the posted
-    one used --seed 0.
+    Every star has a semi-major axis a (an exponential disc plus a compact bulge), an
+    axis ratio b/a = 1 - ECC (rounder in the bar), and a phase psi(t) = psi0 +
+    omega(a) t with omega ~ 1/a (a flat rotation curve), so inner stars lap outer ones.
+    The ellipse of size a is tilted by phi(a) = k ln(a / A_BAR) outside the bar radius,
+    and the whole pattern turns slowly at PATTERN turns/s. Because psi advances
+    uniformly, stars linger at the ends of their ellipses; where neighbouring ellipses
+    crowd, the lingering stars pile up into two arms (k > 0) or a bar (k = 0).
+
+    One-shot, 15 s, every frame a closed form in t: the spiral with nine highlighted
+    tracer stars (trails = the same closed form at t - dt); the ellipses fade in;
+    k eases to 0 (bar) and back to TWIST (spiral); the ellipses fade out; rest.
+    Rendered on the GPU: all stars splatted bilinearly, a tight and a wide Gaussian
+    bloom, an exponential tone map, LaTeX captions composited as alpha masks.
+    Soundtrack: see `soundtrack`; the posted render is --seed 0 (audio seed 0).
     """
     settings = settings or ImageProcessingSettings(1)
-    shift = 2  # cv2 fractional bits
-    one = 1 << shift
+    rng = settings.rng
+    device = select_device()
 
-    def px(v):
-        return np.round(np.asarray(v) * SS * one).astype(np.int32)
+    # --- Stars, drawn once ---------------------------------------------------------
+    a_disc = rng.gamma(1.7, DISC_SCALE, STARS)
+    a_disc = a_disc[(a_disc > A_MIN) & (a_disc < A_MAX)]
+    a_bulge = np.abs(rng.normal(0.0, 0.07, BULGE)) + 0.001
+    a_all = np.concatenate([a_disc, a_bulge])
+    psi0 = rng.uniform(0.0, TAU, len(a_all))
+    lum = rng.lognormal(-0.2, 0.6, len(a_all))
+    lut = palette_lut(DISC, 256)
+    shade = np.clip(a_all / A_MAX + rng.normal(0.0, 0.06, len(a_all)), 0.0, 1.0)
+    colour = lut[(shade * 255).astype(int)] * lum[:, None]
+    colour[len(a_disc) :] *= 0.5  # the bulge is a dense, softer glow
+    # Scatter about the wave (a velocity dispersion): broadens the arms.
+    ecc = ECC + rng.normal(0.0, SCATTER_ECC, len(a_all))
+    offset = rng.normal(0.0, SCATTER_TILT, len(a_all))
+    offset[len(a_disc) :] = rng.uniform(0.0, TAU, BULGE)  # the bulge has no wave
 
-    rows = np.linspace(ROW_TOP, ROW_BOTTOM, COUNT)
-    u = np.linspace(-0.45, COUNT - 0.55, 600)
-    spacing = rows[1] - rows[0]
-    u_y = ROW_TOP + u * spacing  # extrapolates past the end rows too
-    lut = palette_lut(BOBS, COUNT)[:, ::-1] * 255  # BGR
-    bob_colour = [c.tolist() for c in lut]
-    highlight = [(0.45 * c + 0.55 * 255).tolist() for c in lut]
-    wave = np.array(hex_to_bgr(WAVE), np.float32)
-    bg = np.array(hex_to_bgr(BACKGROUND), np.float32)
-    marks = fractions()
-    W2, H2 = WIDTH * SS, HEIGHT * SS
+    a_t = torch.tensor(a_all, device=device, dtype=torch.float32)
+    psi_t = torch.tensor(psi0, device=device, dtype=torch.float32)
+    omega_t = angular_speed(a_t)
+    colour_t = torch.tensor(colour, device=device, dtype=torch.float32)
+    ecc_t = torch.tensor(ecc, device=device, dtype=torch.float32)
+    offset_t = torch.tensor(offset, device=device, dtype=torch.float32)
 
-    def timeline_x(t):
-        return TIMELINE_X[0] + (TIMELINE_X[1] - TIMELINE_X[0]) * t
+    # Tracers: bright stars at chosen radii; their trails are earlier positions.
+    tracer_a = np.linspace(0.3, 0.95, TRACERS) + rng.uniform(-0.02, 0.02, TRACERS)
+    tracer_psi = rng.uniform(0.0, TAU, TRACERS)
+    tr_a = torch.tensor(tracer_a, device=device, dtype=torch.float32)[:, None]
+    tr_psi = torch.tensor(tracer_psi, device=device, dtype=torch.float32)[:, None]
+    lag = torch.linspace(TRAIL, 0.0, TRAIL_SAMPLES, device=device)[None, :]
+    lag_s = np.linspace(TRAIL, 0.0, TRAIL_SAMPLES)
+    trail_weight = (1.0 - lag / TRAIL) ** 2
+    tracer_rgb = torch.tensor(_rgb(TRACER_COLOUR), device=device)
 
-    # The static layer at 2x: the swing tracks and the timeline.
-    static = np.full((H2, W2, 3), hex_to_bgr(BACKGROUND), np.uint8)
-    track = hex_to_bgr(TRACK)
-    for y in rows:
-        cv2.line(
-            static,
-            (px(CX - AMP), px(y)),
-            (px(CX + AMP), px(y)),
-            track,
-            SS,
-            cv2.LINE_AA,
-            shift,
-        )
-        for end in (CX - AMP, CX + AMP):
-            cv2.line(
-                static,
-                (px(end), px(y - 8)),
-                (px(end), px(y + 8)),
-                track,
-                SS,
-                cv2.LINE_AA,
-                shift,
-            )
-    dim = hex_to_bgr(TEXT_DIM)
-    cv2.line(
-        static,
-        (px(TIMELINE_X[0]), px(TIMELINE_Y)),
-        (px(TIMELINE_X[1]), px(TIMELINE_Y)),
-        track,
-        SS,
-        cv2.LINE_AA,
-        shift,
-    )
-    for p, q, v in marks + [(1, 1, 1.0)]:
-        h = 26 / q
-        cv2.line(
-            static,
-            (px(timeline_x(v)), px(TIMELINE_Y - h)),
-            (px(timeline_x(v)), px(TIMELINE_Y + h)),
-            dim if q <= 2 else track,
-            SS,
-            cv2.LINE_AA,
-            shift,
-        )
+    # Ellipse skeleton.
+    ell_a = torch.linspace(A_BAR * 0.8, 1.0, ELLIPSES, device=device)[:, None]
+    ell_psi = torch.linspace(0.0, TAU, ELLIPSE_SAMPLES, device=device)[None, :]
+    ell_a, ell_psi = torch.broadcast_tensors(ell_a, ell_psi)
+    ellipse_rgb = torch.tensor(_rgb(ELLIPSE_COLOUR), device=device)
 
-    # Text, once.
-    title = latex_mask(
-        r"$x_n(t)\, =\, A\,\cos\!\left(\frac{2\pi\, n\, t}{T}\right)$", 58
-    )
-    subtitle = latex_mask(
-        r"$n\, =\, 6{,}\ 7{,}\ 8{,}\ \ldots{,}\ 20\ \mathrm{swings\ in}\ T\, =\, 15\ \mathrm{s}$",
-        36,
-    )
-    row_labels = [latex_mask(rf"${n}$", 30) for n in SWINGS]
-    ordinal = {2: "other", 3: "3rd", 4: "4th", 5: "5th", 6: "6th"}
-    fraction_labels = {}
-    for p, q, _ in marks:
-        if p == 0:
-            top = latex_mask(r"$\mathrm{all\ in\ step}$", 60)
-            words = latex_mask(r"$\mathrm{back\ where\ they\ started}$", 40)
-        else:
-            top = latex_mask(rf"$t\, =\, \frac{{{p}}}{{{q}}}\,T$", 60)
-            words = latex_mask(
-                rf"$\mathrm{{every\ {ordinal[q]}\ pendulum\ in\ step}}$", 40
-            )
-        fraction_labels[(p, q)] = (top, words)
-    text = hex_to_bgr(TEXT)
-    values = np.array([v for _, _, v in marks])
+    # Background field and the dark sky, static.
+    sky = torch.zeros(HEIGHT, WIDTH, 3, device=device)
+    fx = torch.tensor(rng.uniform(0, WIDTH, FIELD), device=device, dtype=torch.float32)
+    fy = torch.tensor(rng.uniform(0, HEIGHT, FIELD), device=device, dtype=torch.float32)
+    fl = rng.lognormal(-2.2, 0.7, FIELD)[:, None] * lut[rng.integers(80, 256, FIELD)]
+    splat(sky, fx, fy, torch.tensor(fl, device=device, dtype=torch.float32))
+    background = torch.tensor(_rgb(BACKGROUND), device=device) * 255.0
 
-    def render(frame: int) -> np.ndarray:
-        t = frame / FRAME_COUNT
-        canvas = static.copy()
+    # Captions.
+    labels = []
+    for tex, start, end in LABELS:
+        mask = torch.tensor(latex_mask(tex, LABEL_SIZE), device=device)
+        labels.append((mask, start, end))
+    label_rgb = torch.tensor(_rgb(LABEL_COLOUR), device=device) * 255.0
 
-        # Nearest labelled moment, for the label and to brighten the string.
-        gap = (t - values + 0.5) % 1.0 - 0.5
-        near = int(np.argmin(np.abs(gap)))
-        seconds = abs(gap[near]) * DURATION
-        strength = float(smoothstep(1 - seconds / FRACTION_WINDOW))
+    tight = gaussian_kernel(1.6, device)
+    canvas = torch.zeros(HEIGHT, WIDTH, 3, device=device)
+    lines = torch.zeros(HEIGHT, WIDTH, 3, device=device)
 
-        # The hidden wave: echoes first, the live string on top.
-        ys = px(u_y)
-        for e in range(ECHOES, -1, -1):
-            te = t - e * ECHO_DT / DURATION
-            xs = px(hidden_wave(te, u))
-            level = (0.32 + 0.25 * strength) * 0.62**e if e else 0.55 + 0.3 * strength
-            colour = (bg + level * (wave - bg)).tolist()
-            pts = np.stack([xs, ys], 1)
-            cv2.polylines(
-                canvas,
-                [pts],
-                False,
-                colour,
-                SS * (2 if e == 0 else 1),
-                cv2.LINE_AA,
-                shift,
-            )
+    def render(frame):
+        seconds = DURATION * frame / (FRAME_COUNT - 1)
+        k = float(twist(seconds))
+        canvas.copy_(sky)
+        px, py = orbit_xy(a_t, psi_t + omega_t * seconds, k, seconds, ecc_t, offset_t)
+        splat(canvas, px, py, colour_t * 0.16)
 
-        # Comets, then the bobs.
-        times = t - np.linspace(TRAIL, 0, TRAIL_POINTS + 1) / DURATION
-        trail = positions(times)  # (TRAIL_POINTS + 1, COUNT)
-        for i in range(COUNT):
-            y = px(rows[i])
-            c = np.array(bob_colour[i], np.float32)
-            for j in range(TRAIL_POINTS):
-                f = (j + 1) / TRAIL_POINTS
-                colour = (bg + 0.5 * f**2 * (c - bg)).tolist()
-                cv2.line(
-                    canvas,
-                    (px(trail[j, i]), y),
-                    (px(trail[j + 1, i]), y),
-                    colour,
-                    int(SS * (4 + 10 * f)),
-                    cv2.LINE_AA,
-                    shift,
-                )
-        now = trail[-1]
-        for i in range(COUNT):
-            x, y = px(now[i]), px(rows[i])
-            cv2.circle(canvas, (x, y), px(BOB_R), bob_colour[i], -1, cv2.LINE_AA, shift)
-            cv2.circle(
-                canvas,
-                (x - px(BOB_R * 0.3), y - px(BOB_R * 0.3)),
-                px(BOB_R * 0.38),
-                highlight[i],
-                -1,
-                cv2.LINE_AA,
-                shift,
-            )
+        lines.zero_()
+        alpha = ellipse_alpha(seconds)
+        if alpha > 0:
+            ex, ey = orbit_xy(ell_a, ell_psi, k, seconds)
+            weight = torch.full((ex.numel(), 1), 0.4 * alpha, device=device)
+            splat(lines, ex, ey, weight * ellipse_rgb)
 
-        # Timeline marker.
-        cv2.circle(
-            canvas,
-            (px(timeline_x(t)), px(TIMELINE_Y)),
-            px(7),
-            text,
-            -1,
-            cv2.LINE_AA,
-            shift,
-        )
+        # Tracer trails: the same closed form at earlier times (k at those times too).
+        when = seconds - lag
+        tk = torch.tensor(twist(seconds - lag_s), device=device, dtype=torch.float32)
+        angle_shift = tk[None, :]
+        tx, ty = _tracer_xy(tr_a, tr_psi, when, angle_shift)
+        glow = (trail_weight * 0.9).expand_as(tx).reshape(-1, 1) * tracer_rgb
+        splat(lines, tx, ty, glow)
+        head_x, head_y = tx[:, -1], ty[:, -1]
+        for dx, dy in HEAD:
+            splat(lines, head_x + dx, head_y + dy, 0.5 * tracer_rgb.expand(TRACERS, 3))
 
-        image = cv2.resize(canvas, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
-        image = image.astype(np.float32)
-        light = np.clip(image - bg, 0, None)
-        small = cv2.resize(
-            light, (WIDTH // 2, HEIGHT // 2), interpolation=cv2.INTER_AREA
-        )
-        glow = cv2.GaussianBlur(small, (0, 0), GLOW_SIGMA / 2)
-        image += GLOW_GAIN * cv2.resize(glow, (WIDTH, HEIGHT))
+        light = canvas + 0.6 * blur(canvas, tight) + 0.9 * wide_blur(canvas, 26.0, 4)
+        light = light + lines + 1.2 * blur(lines, tight) + 0.5 * wide_blur(lines, 14, 2)
+        image = background + (255.0 - background) * (1.0 - torch.exp(-1.6 * light))
 
-        blit_mask(image, title, WIDTH // 2, TITLE_Y, text, anchor="centre")
-        blit_mask(image, subtitle, WIDTH // 2, SUBTITLE_Y, dim, anchor="centre")
-        for i, mask in enumerate(row_labels):
-            blit_mask(image, mask, LABEL_X, int(rows[i]) - mask.shape[0] // 2, dim)
-        if strength > 0:
-            p, q, _ = marks[near]
-            top, words = fraction_labels[(p, q)]
-            blit_mask(
-                image,
-                top,
-                WIDTH // 2,
-                FRACTION_Y,
-                text,
-                alpha=strength,
-                anchor="centre",
-            )
-            blit_mask(
-                image, words, WIDTH // 2, WORDS_Y, dim, alpha=strength, anchor="centre"
-            )
+        for mask, start, end in labels:
+            a = label_alpha(seconds, start, end)
+            if a <= 0:
+                continue
+            h, w = mask.shape
+            x0, y0 = int(WIDTH / 2 - w / 2), LABEL_Y
+            m = (a * mask)[:, :, None]
+            region = image[y0 : y0 + h, x0 : x0 + w]
+            image[y0 : y0 + h, x0 : x0 + w] = region * (1 - m) + m * label_rgb
         return image
 
-    logger.info(
-        f"{COUNT} pendulums, {SWINGS[0]}..{SWINGS[-1]} swings per {DURATION:.0f} s; "
-        f"{len(marks)} labelled moments"
-    )
-    render_frames(settings, render, FRAME_COUNT, hook=HOOK, hook_y=HOOK_Y, hook_colour=HOOK_COLOUR)
-    track = soundtrack(settings.audio_rng)
+    render_frames(settings, render, FRAME_COUNT, parallel=False, rgb=True, hook=HOOK, hook_y=HOOK_Y, hook_colour=HOOK_COLOUR)
+    track = soundtrack(tracer_a, tracer_psi, settings.audio_rng)
     settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
+
+
+def _tracer_xy(a, psi0, when, k):
+    """Tracer positions (TRACERS, samples) at times `when` with twists `k`."""
+    psi = psi0 + angular_speed(a) * when
+    b = a * (1.0 - ECC)
+    x, y = a * torch.cos(psi), b * torch.sin(psi)
+    angle = k * torch.log(torch.clamp(a / A_BAR, min=1.0)) + TAU * PATTERN * when
+    c, s = torch.cos(angle), torch.sin(angle)
+    return (
+        CENTRE[0] + SCALE_PX * (c * x - s * y),
+        CENTRE[1] - SCALE_PX * (s * x + c * y),
+    )
+
+
+def soundtrack(tracer_a, tracer_psi, rng):
+    """
+    Bamboo flute over a quiet choir, from the tracers' closed forms.
+
+    A tracer reaches the far end of its ellipse (psi = n pi, where it is slowest and
+    lingers in the jam) at t = (n pi - psi0) / omega(a): each such moment is a flute
+    note, higher for inner (faster) tracers, the end of the major axis alternating
+    between two neighbouring degrees, panned by the tracer's x on screen. Notes closer
+    than MIN_GAP to the previous one are skipped. Underneath, a soft choir ("u")
+    holds a quartal chord on the home degree while the arms are there, moves to a
+    suspended one while they are unwound (k -> 0), and comes home as they return;
+    a long low flute note lands on the closing caption. One-shot: nothing wraps.
+    """
+    style = STYLES[STYLE]
+    scale = Scale(int(rng.choice(style.roots)), style.mode)
+    track = audio.silence(DURATION)
+
+    events = []
+    for i, (a, psi0) in enumerate(zip(tracer_a, tracer_psi)):
+        omega = TAU * OMEGA / (a + OMEGA_CORE) * (1.0 + OMEGA_CORE)
+        n_first = int(np.ceil(psi0 / np.pi))
+        n_last = int(np.floor((psi0 + omega * DURATION) / np.pi))
+        for n in range(n_first, n_last + 1):
+            when = (n * np.pi - psi0) / omega
+            if not 0.15 <= when <= END_NOTE - 0.4:
+                continue
+            angle = twist(when) * np.log(max(a / A_BAR, 1.0)) + TAU * PATTERN * when
+            x = (1 if n % 2 == 0 else -1) * a * np.cos(angle)
+            events.append((when, i, n % 2, x))
+    events.sort()
+    last = -1.0
+    for when, i, side, x in events:
+        if when - last < MIN_GAP:
+            continue
+        last = when
+        degree = (TRACERS - 1 - i) // 2 + 2 * side
+        velocity = 0.42 + 0.2 * (1.0 - i / (TRACERS - 1))
+        note = audio.flute(scale.hz(degree), velocity, length=FLUTE_LENGTH)
+        audio.add(track, audio.pan(note, 0.75 * x), when, circular=False)
+    final = audio.flute(scale.hz(0, octave=-1), 0.6, length=DURATION - END_NOTE)
+    audio.add(track, audio.pan(final, 0.0), END_NOTE, circular=False)
+
+    for degree, start, end in BED:
+        for pitch in scale.chord(degree, 3, octave=-1):
+            hz = float(audio.midi_to_hz(pitch))
+            held = audio.choir(
+                hz, end - start, 0.22, attack=1.2, release=1.6, vowel="u"
+            )
+            audio.add(track, held, start, circular=False)
+        root = float(audio.midi_to_hz(scale.note(degree, octave=-2)))
+        audio.add(
+            track, audio.pad(root, end - start, 0.25, 1.0, 1.6, 0.2), start, False
+        )
+    track = style.room(track, rng, circular=False)
+    return audio.master(track, loop=False)
 
 
 if __name__ == "__main__":

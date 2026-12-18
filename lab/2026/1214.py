@@ -1,21 +1,22 @@
 """
-Langton's Ant
+The Knight's Tour
 
-Langton's ant is a cellular automaton with one rule: on an empty cell turn right,
-on a filled cell turn left, then flip the cell and step forward.
+A chess knight visits all 64 squares of a chessboard exactly once, then jumps
+back to where it started: a closed knight's tour, a loop it can run forever.
 
-For a few hundred steps it draws neat symmetric patterns. Then chaos: a
-shapeless blob grows for about 10,000 steps. Then, out of nowhere, the ant
-builds a highway, the same 104 steps repeated forever, marching off to
-infinity. Every starting pattern ever tried ends this way, yet nobody has
-proved it always must.
+Join every pair of squares a knight move apart and you get the knight's graph,
+the faint web behind the board. The tour is one loop through that network that
+touches every square once, a Hamiltonian cycle. Euler studied them in 1759; in
+1997 a computer counted all the closed tours: 13,267,364,410,532.
 
-Listen: a pad and a soft choir hold the bed while gamelan bells strike whenever
-the ant gets farther from home than ever before; once the highway begins, the
-bells fall into its steady beat.
+This one is special: turn the board upside down and it looks the same, so a
+second knight half a tour behind always mirrors the first.
+
+Listen: a slow chord moves every eight jumps, and a kalimba chimes when the
+knights land near the corners and edges, where squares have the fewest moves.
 
 Made with Python, NumPy & OpenCV. Sound synthesized in NumPy.
-#langtonsant #cellularautomata #emergence #mathart #randomplots
+#knightstour #graphtheory #mathart #generativeart #randomplots
 """
 
 import gc
@@ -23,11 +24,10 @@ import gc
 import cv2
 import numpy as np
 from loguru import logger
-from scipy.interpolate import PchipInterpolator
 
 from common import audio
 from common.image_processing import ImageProcessingSettings
-from common.music import STYLES, Scale
+from common.music import Scale
 from common.video import (
     FPS,
     HEIGHT,
@@ -41,449 +41,365 @@ from common.video import (
     smoothstep,
 )
 
-# Opening line over the first 3 s, drawn by render_frames.
-HOOK = 'One ant. One rule. Wait for step 10,000.'
-HOOK_Y = 440
-HOOK_COLOUR = "#f4f0e7"
-
-DURATION = 15.0  # seconds, a one-shot
+DURATION = 15.0  # seconds, one loop
 FRAME_COUNT = frame_count(DURATION)
 
-# --- The ant -----------------------------------------------------------------------
-G = 256  # grid side, cells; the ant starts in the middle facing down
-DY, DX = (-1, 0, 1, 0), (0, 1, 0, -1)  # headings: up, right, down, left
-START_HEADING = 2  # facing down, so the highway heads up and to the right
-PERIOD = 104  # steps in one cycle of the highway
-# Pacing: (time in s, steps taken). Symmetric patterns, chaos, the highway, rest.
-KEYS = ((0.0, 0), (1.0, 150), (2.4, 600), (9.4, 9976), (13.8, 13400), (15.0, 13400))
-STEPS = KEYS[-1][1]
-SYMMETRIC_END, CHAOS_END = 2.4, 9.4  # s
+# --- The tour ----------------------------------------------------------------------
+N = 8  # board size
+KNIGHT = ((1, 2), (2, 1), (-1, 2), (-2, 1), (1, -2), (2, -1), (-1, -2), (-2, -1))
+HOPS = 32  # each knight makes half the tour per loop (the other half is its mirror)
+HOP_TIME = DURATION / HOPS  # 0.469 s per jump
+MOVE = 0.6  # fraction of a hop spent in the air; the rest is a pause on the square
+SEARCH_LIMIT = 200_000  # backtracking nodes before a restart with new tie-breaks
 
 # --- Layout (px) -------------------------------------------------------------------
-TITLE_Y, RULE1_Y, RULE2_Y = 200, 306, 366
-VIEW_Y0, VIEW_Y1 = 450, 1450  # the band the grid lives in; text stays outside it
-VIEW_H = VIEW_Y1 - VIEW_Y0
-EDGE = 36  # px of soft fade at the top and bottom of the band
-COUNT_Y, LABEL_Y = 1484, 1556
-MAX_CELL = 56.0  # px, the closest zoom
-MARGIN = 4  # cells of room around everything the ant has visited
-CAMERA_SIGMA = 0.35  # s, smoothing of the camera
+CELL = 112
+BOARD = N * CELL  # 896
+BOARD_X, BOARD_Y = (WIDTH - BOARD) // 2, (HEIGHT - BOARD) // 2
+PAD = 40  # the drawn region extends this far past the board (glow)
+TITLE_Y, SUBTITLE_Y = 300, 392
+FOOT_Y, FOOT2_Y = 1500, 1572
 
 # --- Look --------------------------------------------------------------------------
-BG_TOP, BG_BOTTOM = "#081212", "#030707"
-EMPTY = "#0c1919"  # an unvisited (or empty) cell, a faint lattice
-FILLED = ["#e9ffd8", "#9ff0c0", "#3fbf9f", "#1f7f78", "#1b5a60"]  # fresh -> settled
-SETTLE = 1.6  # s for a filled cell to settle into its old colour
-EMBER = "#2e9c88"  # a cell flipped back to empty glows briefly
-EMBER_TIME = 0.22  # s
-ANT = "#ff7a55"
-GLOW_SCALE, GLOW_SIGMA, GLOW = 4, 5.0, 0.9
-TEXT, TEXT_DIM, ACCENT = "#f1eee6", "#a9bdb9", "#ff9a78"
-FADE_OUT = 0.3  # s to the background at the very end
+BG_TOP, BG_BOTTOM = "#0b0d1c", "#04050a"
+SQUARES = ("#0d1022", "#12162c")  # dark and light squares, barely apart
+WEB = "#5260b0"  # the knight's graph, drawn faint
+WEB_ALPHA = 0.3
+TRAIL = ["#1a1d4a", "#2e4f96", "#5d93cf", "#a9d2f0", "#f4ecf6"]  # old -> fresh
+HEAD = "#ff8a5e"  # the knight, and the edge it is drawing
+TEXT, TEXT_DIM = "#ecebf4", "#9097bd"
+TAU = 7.0  # hops for a trail to fade by e
+FLOOR = 0.12  # brightness of the oldest trail
+CELL_GLOW = 1.4  # hops for a landed square to fade by e
+KNIGHT_R = 18.0  # px
+GLOW_SCALE, GLOW_SIGMA, GLOW = 4, 4.0, 1.1
 
 # --- Sound -------------------------------------------------------------------------
-STYLE = "gamelan"  # bells in pelog over a pad bed
-BEDS = ("choir", "strings")  # an --audio-only tag naming one picks the upper bed voice
-BED = "choir"
-MIN_GAP = 0.45  # s between two record bells
-PULSE = 8  # highway cycles per bell once the highway runs
-FIGURE = (0, 2, 4, 3, 1, 3)  # pelog degrees the highway bells cycle through
+ROOTS = range(50, 56)  # MIDI root of the chords (D3 .. G3)
+PROGRESSION = (0, 3, 5, 4)  # I IV vi V, one chord per 8 hops
+CHIME_DEGREE = 4  # landings on squares with at most this many knight moves chime
 
 
-def walk():
-    """The ant's cell before each step: positions (STEPS + 1, 2) as (row, col)."""
-    grid = np.zeros((G, G), np.uint8)
-    y = x = G // 2
-    heading = START_HEADING
-    pos = np.empty((STEPS + 1, 2), np.int64)
-    pos[0] = y, x
-    for k in range(STEPS):
-        heading = (heading + (1 if grid[y, x] == 0 else -1)) % 4
-        grid[y, x] ^= 1
-        y, x = y + DY[heading], x + DX[heading]
-        pos[k + 1] = y, x
-    return pos
+def square_xy(square):
+    """Pixel centre of a square (0..63, row-major from the top-left)."""
+    r, c = divmod(square, N)
+    return BOARD_X + (c + 0.5) * CELL, BOARD_Y + (r + 0.5) * CELL
 
 
-def highway_start(pos):
-    """First step from which the walk repeats every PERIOD steps with a fixed shift."""
-    shift = pos[PERIOD:] - pos[:-PERIOD]
-    irregular = np.flatnonzero(np.any(shift != shift[-1], axis=1))
-    return int(irregular[-1]) + 1
+def neighbours(square):
+    r, c = divmod(square, N)
+    return [
+        (r + dr) * N + c + dc
+        for dr, dc in KNIGHT
+        if 0 <= r + dr < N and 0 <= c + dc < N
+    ]
 
 
-def pacing():
-    """steps(t): a smooth monotone map from seconds to steps taken."""
-    times, steps = zip(*KEYS)
-    return PchipInterpolator(times, steps)
+def symmetric_tour(rng):
+    """
+    A closed knight's tour that maps onto itself under a half turn of the board
+    (square s -> 63 - s). Backtracking over the first half, p0 .. p31: each square
+    claims its mirror image too, and the half closes if p31 is a knight move from
+    63 - p0. The full tour is p0 .. p31, 63 - p0 .. 63 - p31. Moves are tried in
+    Warnsdorff order (fewest onward moves first), ties broken by random priorities.
+    """
+    adjacency = [neighbours(s) for s in range(N * N)]
+    for attempt in range(100):
+        priority = rng.random(N * N)
+        start = int(rng.integers(N * N))
+        used = np.zeros(N * N, bool)
+        path = [start]
+        used[start] = used[63 - start] = True
+        nodes = 0
+
+        def options(square):
+            free = [q for q in adjacency[square] if not used[q]]
+            onward = [sum(not used[x] for x in adjacency[q]) for q in free]
+            return [q for _, _, q in sorted(zip(onward, priority[free], free))]
+
+        def extend():
+            nonlocal nodes
+            nodes += 1
+            if nodes > SEARCH_LIMIT:
+                return False
+            if len(path) == HOPS:
+                return (63 - path[0]) in adjacency[path[-1]]
+            for q in options(path[-1]):
+                path.append(q)
+                used[q] = used[63 - q] = True
+                if extend():
+                    return True
+                path.pop()
+                used[q] = used[63 - q] = False
+            return False
+
+        if extend():
+            logger.info(f"Symmetric tour found on attempt {attempt + 1}, {nodes} nodes")
+            return path + [63 - s for s in path]
+    raise RuntimeError("No symmetric tour found")
 
 
-def counter_glyphs(size):
-    """LaTeX masks for 'n =' and the digits and comma, top-aligned to the digits."""
-    zero = latex_mask(r"$0$", size)
-    w0 = zero.shape[1]
-    lead = latex_mask(r"$n\ =\ 0$", size)
-    prefix = lead[:, : lead.shape[1] - w0 + 2]
-    digits = [latex_mask(f"${d}$", size) for d in range(10)]
-    comma = latex_mask(r"$0{,}$", size)[:, w0 - 2 :]
-    return prefix, digits, comma
-
-
-def counter_mask(n, glyphs):
-    """'n = 12,345' as one mask, digits on a fixed advance so nothing jitters."""
-    prefix, digits, comma = glyphs
-    advance = max(d.shape[1] for d in digits) - 3
-    text = f"{n:,}"
-    height = max(prefix.shape[0], comma.shape[0], max(d.shape[0] for d in digits))
-    width = (
-        prefix.shape[1]
-        + 8
-        + sum(comma.shape[1] + 2 if c == "," else advance for c in text)
-    )
-    mask = np.zeros((height, width + 4), np.float32)
-    mask[: prefix.shape[0], : prefix.shape[1]] = prefix
-    x = prefix.shape[1] + 8
-    for c in text:
-        glyph = comma if c == "," else digits[int(c)]
-        h, w = glyph.shape
-        off = 0 if c == "," else (advance - w) // 2
-        x0 = max(x + off, 0)
-        region = mask[:h, x0 : x0 + w]
-        np.maximum(region, glyph[:, : region.shape[1]], out=region)
-        x += comma.shape[1] + 2 if c == "," else advance
-    return mask
+def hop_state(s):
+    """
+    Knight A's place at s hops into the loop: the hop index m and the eased
+    fraction u of that jump travelled (0 on take-off, 1 once landed).
+    """
+    m = int(np.floor(s)) % (2 * HOPS)
+    u = float(smoothstep((s - np.floor(s)) / MOVE))
+    return m, u
 
 
 def generate(settings: ImageProcessingSettings = None):
     """
-    Langton's ant from a blank grid, 13,400 steps in 15 s. A one-shot.
+    A closed knight's tour with half-turn symmetry, travelled forever by two knights
+    half a tour apart. A seamless 15 s loop.
 
-    The rule (Langton 1986): on an empty cell turn right, on a filled cell turn left,
-    flip the cell, step forward. Starting on an empty 256^2 grid facing down, the walk
-    (precomputed once, 13,400 steps, a few ms) shows symmetric patterns for ~500
-    steps, an irregular blob up to step 9,976, then the highway: a cycle of 104 steps
-    that shifts the ant two cells diagonally (up-right here), forever. The highway's
-    start is found from the walk (the last step where pos[k + 104] - pos[k] differs
-    from its final value) and only logged; the pacing is fixed.
+    The tour: a Hamiltonian cycle on the 8x8 knight's graph (168 edges, drawn faint)
+    found by backtracking with Warnsdorff ordering, constrained so that the tour is
+    invariant under the half turn s -> 63 - s (see symmetric_tour; tie-breaks and the
+    start square come from settings.rng, so every seed gives a different tour). The
+    second half of the tour is the mirror of the first, so knight B, 32 hops behind
+    knight A, is always A's mirror image.
 
-    Time: steps(t) is a monotone PCHIP through the keys (0 s, 0), (1 s, 150),
-    (2.4 s, 600), (9.4 s, 9,976), (13.8 s, 13,400), then flat to 15 s (a ~1.2 s rest,
-    fading to the background over the last 0.3 s). Each frame is a pure function of
-    t: n = floor(steps(t)) flips, cell parity = bincount(flipped cells[:n]) mod 2,
-    last visit = max step index per cell, its age in seconds from the inverse
-    pacing. Filled cells run through a teal LUT from pale (fresh) to settled over
-    1.6 s; cells flipped back to empty glow briefly. The camera (precomputed on a
-    fine time grid, then Gaussian-smoothed over 0.35 s in log zoom) frames the
-    bounding box of every visited cell plus 4 cells, zooming out monotonically from
-    56 px per cell, inside the band y = 450..1450 so the LaTeX text above and below
-    is never crossed. The ant is a coral disc, interpolated between cells.
+    Time: t = frame / FRAME_COUNT in [0, 1), s = 32 t hops. Knight A is on hop
+    m = floor(s) from square p_m to p_{m+1}, with smoothstep easing over the first 60%
+    of each 0.469 s hop and a pause on the square after; B is on hop m + 32. After one
+    loop A stands where B started and vice versa, so the frame repeats exactly. Each
+    tour edge k has age (s - k - 0.6) mod 32 hops since a knight last drew it;
+    brightness FLOOR + (1 - FLOOR) exp(-age / 7) through an indigo-to-ice LUT. The edge
+    in flight is drawn coral from p_m to the knight. Landed squares glow and fade with
+    the same age. Knights are coral discs that swell mid-jump.
 
-    Render: per frame, the grid's colours are gathered to pixels with separable
-    row/column cell indices and an analytic per-pixel coverage (a thin gap between
-    cells, anti-aliased), plus a quarter-resolution blurred glow of the fresh cells
-    and the ant, on the render_frames thread pool. Every seed gives the same picture
-    (the rule is deterministic); the seed only reaches the sound.
+    Render: cv2 lines (LINE_AA, 4-bit subpixel) on a float32 crop of the board, plus a
+    glow (1/4-resolution Gaussian blur) of the light layer, over a precomputed
+    background (gradient, board, faint knight's graph, LaTeX text). Frames are pure
+    functions of t on the render_frames thread pool.
 
-    Sound (posted: --seed 0, no --audio-only tag, i.e. the "choir" bed, audio seed
-    = seed): gamelan bells in pelog over an ambient bed of pad chords with a quiet
-    "u" choir (the "strings" tag swaps in strings), one-shot. Open fifth during the
-    symmetric phase, i - VI - bII - i under the chaos (filter dark), the home chord
-    with an octave and minor third once the highway runs (filter opening). A bell
-    strikes whenever the ant's distance from its start beats its record (at least
-    0.45 s apart): pitch by the direction it reached, pan by x. A low gong marks the
-    highway's start; then a bell every 8 highway cycles cycling a six-note pelog
-    figure, a gong every other one. Long reverb and an echo, circular=False,
-    master(loop=False).
+    Sound (posted: --seed 0, no --audio-only tag, i.e. the "choir" variant of
+    ambient(), audio seed = seed, root F3): an ambient loop-periodic bed of pad and
+    "u" choir chords, I IV vi V in major, one chord per eight hops, with a kalimba
+    chime whenever the knights land on squares with at most four knight moves
+    (corner and edge regions): two tines for the pair of mirrored landings (pitch
+    by height on the board, pan by x), an octave doubled at the corners. Long
+    reverb and a hop-synced echo; circular throughout, master(loop=True).
     """
     settings = settings or ImageProcessingSettings(1)
+    rng = settings.rng
 
-    pos = walk()
-    hw = highway_start(pos)
-    logger.info(f"Langton's ant: {STEPS} steps, highway from step {hw}")
-    steps_of = pacing()
-    rest = KEYS[-2][0]
-    t_fine = np.linspace(0.0, rest, 20001)
-    s_fine = np.maximum.accumulate(steps_of(t_fine))
-    # time_of[k]: when the k-th step is taken (count passes k).
-    time_of = np.interp(np.arange(STEPS + 1), s_fine, t_fine)
-    flat = pos[:, 0] * G + pos[:, 1]
+    tour = symmetric_tour(rng)
+    points = np.array([square_xy(s) for s in tour])  # (64, 2) px, frame coords
+    degree = np.array([len(neighbours(s)) for s in range(N * N)])
 
-    # --- Camera on a fine time grid ---------------------------------------------
-    lo = np.minimum.accumulate(pos, axis=0)
-    hi = np.maximum.accumulate(pos, axis=0)
-    cam_t = np.linspace(0.0, DURATION, 1501)
-    cam_n = np.minimum(np.floor(steps_of(cam_t)).astype(int), STEPS)
-    span = hi[cam_n] - lo[cam_n] + 1 + 2 * MARGIN  # (rows, cols)
-    cell = np.minimum(MAX_CELL, np.minimum(VIEW_H / span[:, 0], WIDTH / span[:, 1]))
-    log_cell = np.minimum.accumulate(np.log(cell))
-    centre = (lo[cam_n] + hi[cam_n] + 1) / 2.0  # cell coordinates (row, col)
-    sigma = CAMERA_SIGMA / (cam_t[1] - cam_t[0])
-    kernel = np.exp(-0.5 * (np.arange(-4 * sigma, 4 * sigma + 1) / sigma) ** 2)
-    kernel /= kernel.sum()
-
-    def smooth(values):
-        pad = len(kernel) // 2
-        padded = np.pad(values, (pad, pad), mode="edge")
-        return np.convolve(padded, kernel, mode="valid")
-
-    cam_cell = np.exp(smooth(log_cell))
-    cam_row, cam_col = smooth(centre[:, 0]), smooth(centre[:, 1])
-
-    # --- Static background and text ----------------------------------------------
+    # --- Static background ------------------------------------------------------
     top, bottom = np.array(hex_to_bgr(BG_TOP)), np.array(hex_to_bgr(BG_BOTTOM))
     ramp = np.linspace(0, 1, HEIGHT, dtype=np.float32)[:, None, None]
     background = np.broadcast_to(
         (1 - ramp) * top + ramp * bottom, (HEIGHT, WIDTH, 3)
-    ).astype(np.float32)
+    ).copy()
+    for r in range(N):
+        for c in range(N):
+            y0, x0 = BOARD_Y + r * CELL, BOARD_X + c * CELL
+            background[y0 : y0 + CELL, x0 : x0 + CELL] = hex_to_bgr(
+                SQUARES[(r + c) % 2]
+            )
+    web = np.zeros((HEIGHT, WIDTH), np.uint8)
+    for s in range(N * N):
+        for q in neighbours(s):
+            if q > s:
+                a, b = ((np.array(square_xy(x)) * 16).astype(int) for x in (s, q))
+                cv2.line(web, tuple(a), tuple(b), 255, 1, cv2.LINE_AA, shift=4)
+    alpha = WEB_ALPHA * web.astype(np.float32)[..., None] / 255
+    background += alpha * (np.array(hex_to_bgr(WEB), np.float32) - background)
+
     for tex, size, y, colour in (
-        (r"$\mathrm{Langton\text{'}s\ ant}$", 76, TITLE_Y, TEXT),
+        (r"$\mathrm{Every\ square\ once{,}\ then\ home}$", 64, TITLE_Y, TEXT),
         (
-            r"$\mathrm{empty\ cell}\ \rightarrow\ \mathrm{turn\ right}\qquad\mathrm{filled\ cell}\ \rightarrow\ \mathrm{turn\ left}$",
-            44,
-            RULE1_Y,
+            r"$\mathrm{a\ closed\ tour\ of\ the\ knight\ graph}$",
+            42,
+            SUBTITLE_Y,
             TEXT_DIM,
         ),
+        (r"$13{,}267{,}364{,}410{,}532\ \mathrm{such\ tours}$", 44, FOOT_Y, TEXT),
         (
-            r"$\mathrm{then\ flip\ the\ cell\ and\ step\ forward}$",
-            44,
-            RULE2_Y,
+            r"$\mathrm{this\ one\ looks\ the\ same\ upside\ down}$",
+            40,
+            FOOT2_Y,
             TEXT_DIM,
         ),
     ):
         mask = latex_mask(tex, size)
         blit_mask(background, mask, WIDTH // 2, y, hex_to_bgr(colour), anchor="centre")
-    band_bg = background[VIEW_Y0:VIEW_Y1].copy()
-    labels = [
-        (latex_mask(r"$\mathrm{simple{,}\ symmetric\ patterns}$", 44), 0.0, 2.6),
-        (latex_mask(r"$\mathrm{then\ chaos}$", 44), 2.6, 9.9),
-        (latex_mask(r"$\mathrm{then\ a\ highway{,}\ forever}$", 44), 9.9, 13.2),
-        (latex_mask(r"$\mathrm{always?\ Nobody\ has\ proved\ it}$", 44), 13.2, 99.0),
+    background_u8 = np.clip(background, 0, 255).astype(np.uint8)
+
+    # The drawn region: the board plus a margin, in its own coordinates.
+    cx0, cy0 = BOARD_X - PAD, BOARD_Y - PAD
+    side = BOARD + 2 * PAD
+    crop = background[cy0 : cy0 + side, cx0 : cx0 + side].copy()
+    local = (points - [cx0, cy0]) * 16  # 4-bit subpixel coordinates
+    lut = palette_lut(TRAIL, 256)[:, ::-1] * 255  # BGR
+    head = np.array(hex_to_bgr(HEAD), np.float32)
+    head_c = tuple(float(v) for v in head)
+    cell_xy = [
+        (int(points[j, 0]) - cx0 - CELL // 2, int(points[j, 1]) - cy0 - CELL // 2)
+        for j in range(2 * HOPS)
     ]
-    glyphs = counter_glyphs(46)
-    count_x = WIDTH // 2 - counter_mask(STEPS, glyphs).shape[1] // 2
 
-    # Edge fade of the band, and colours.
-    rows = np.arange(VIEW_H, dtype=np.float32)
-    band_fade = smoothstep(np.minimum(rows, VIEW_H - 1 - rows) / EDGE)[:, None, None]
-    lut = palette_lut(FILLED, 256)[:, ::-1] * 255  # BGR
-    empty = np.array(hex_to_bgr(EMPTY), np.float32)
-    ember = np.array(hex_to_bgr(EMBER), np.float32)
-    ant_c = np.array(hex_to_bgr(ANT), np.float32)
-    text_c, accent_c = hex_to_bgr(TEXT), hex_to_bgr(ACCENT)
-    cols_px = np.arange(WIDTH, dtype=np.float32) + 0.5
-    rows_px = rows + 0.5
-    small_w, small_h = WIDTH // GLOW_SCALE, VIEW_H // GLOW_SCALE
-
-    def camera(t):
-        return (
-            float(np.interp(t, cam_t, cam_cell)),
-            float(np.interp(t, cam_t, cam_row)),
-            float(np.interp(t, cam_t, cam_col)),
+    def line(layer, a, b, colour, thickness):
+        cv2.line(
+            layer,
+            (int(a[0]), int(a[1])),
+            (int(b[0]), int(b[1])),
+            tuple(float(v) for v in colour),
+            thickness,
+            cv2.LINE_AA,
+            shift=4,
         )
-
-    def gather(values, cs, row0, col0, xs, ys):
-        """values (G, G, 3) gathered to pixel centres xs, ys of the band."""
-        u = col0 + (xs - WIDTH / 2) / cs
-        v = row0 + (ys - VIEW_H / 2) / cs
-        iu = np.clip(np.floor(u).astype(np.int64), 0, G - 1)
-        iv = np.clip(np.floor(v).astype(np.int64), 0, G - 1)
-        return values[iv[:, None], iu[None, :]], u - np.floor(u), v - np.floor(v)
 
     def render(frame):
-        t = frame / (FRAME_COUNT - 1)
-        now = t * DURATION
-        s = float(steps_of(min(now, rest)))
-        n = min(int(s), STEPS)
-        visited = flat[:n]
-        parity = np.bincount(visited, minlength=G * G) & 1
-        last = np.full(G * G, -1, np.int64)
-        np.maximum.at(last, visited, np.arange(n))
-        seen = last >= 0
-        age = np.where(seen, now - time_of[np.maximum(last, 0) + 1], 1e9)
+        t = frame / FRAME_COUNT
+        s = HOPS * t
+        m, u = hop_state(s)
+        light = np.zeros((side, side, 3), np.float32)
 
-        filled = (parity == 1)[:, None]
-        heat = np.clip(age / SETTLE, 0.0, 1.0)
-        filled_c = lut[(255 * heat).astype(np.int64)]
-        flash = np.exp(-np.maximum(age, 0.0) / EMBER_TIME)[:, None]
-        cells = np.where(filled, filled_c, empty + flash * (ember - empty))
-        cells = cells.reshape(G, G, 3).astype(np.float32)
-        fresh = np.where(filled, np.exp(-age / 0.5)[:, None] * filled_c, flash * ember)
-        fresh = fresh.reshape(G, G, 3).astype(np.float32)
+        # Squares glow as a knight lands on them (square k + 1 at the end of hop k).
+        age = (s - np.arange(2 * HOPS) - MOVE) % HOPS
+        for k in np.flatnonzero(age < 6 * CELL_GLOW):
+            x, y = cell_xy[(k + 1) % (2 * HOPS)]
+            glow = 0.12 * np.exp(-age[k] / CELL_GLOW) * min(1.0, age[k] / 0.12)
+            light[y + 3 : y + CELL - 3, x + 3 : x + CELL - 3] += glow * lut[200]
 
-        cs, row0, col0 = camera(now)
-        colours, fu, fv = gather(cells, cs, row0, col0, cols_px, rows_px)
-        half_gap = 0.04 * cs + 0.35
-        cov_u = np.clip((0.5 - np.abs(fu - 0.5)) * cs - half_gap + 0.5, 0.0, 1.0)
-        cov_v = np.clip((0.5 - np.abs(fv - 0.5)) * cs - half_gap + 0.5, 0.0, 1.0)
-        coverage = (cov_v[:, None] * cov_u[None, :])[..., None].astype(np.float32)
-        band = band_bg + coverage * (colours - band_bg)
+        # Trail edges, oldest first so fresh ones draw on top.
+        strength = FLOOR + (1 - FLOOR) * np.exp(-age / TAU)
+        for k in np.argsort(-age):
+            colour = lut[int(255 * strength[k])] * (0.25 + 0.75 * strength[k])
+            line(light, local[k], local[(k + 1) % (2 * HOPS)], colour, 3)
 
-        # Glow of the fresh cells and the ant, at quarter resolution.
-        sx = (np.arange(small_w, dtype=np.float32) + 0.5) * GLOW_SCALE
-        sy = (np.arange(small_h, dtype=np.float32) + 0.5) * GLOW_SCALE
-        light, _, _ = gather(fresh, cs, row0, col0, sx, sy)
-        light = np.ascontiguousarray(light * 0.6)
-        frac = s - n if n < STEPS else 0.0
-        a, b = pos[n], pos[min(n + 1, STEPS)]
-        ant = a + frac * (b - a) + 0.5
-        ax = WIDTH / 2 + (ant[1] - col0) * cs
-        ay = VIEW_H / 2 + (ant[0] - row0) * cs
-        radius = max(7.0, 0.34 * cs)
-        cv2.circle(
-            light,
-            (int(16 * ax / GLOW_SCALE), int(16 * ay / GLOW_SCALE)),
-            int(16 * 2.2 * radius / GLOW_SCALE),
-            tuple(float(c) for c in ant_c),
-            -1,
-            cv2.LINE_AA,
-            4,
-        )
-        light = cv2.GaussianBlur(light, (0, 0), GLOW_SIGMA)
-        band += GLOW * cv2.resize(
-            light, (WIDTH, VIEW_H), interpolation=cv2.INTER_LINEAR
-        )
-        centre_px = (int(16 * ax), int(16 * ay))
-        cv2.circle(
-            band,
-            centre_px,
-            int(16 * radius),
-            tuple(float(c) for c in ant_c),
-            -1,
-            cv2.LINE_AA,
-            4,
-        )
-        cv2.circle(
-            band,
-            centre_px,
-            int(16 * radius * 0.45),
-            (235.0, 245.0, 255.0),
-            -1,
-            cv2.LINE_AA,
-            4,
-        )
-        band = band_bg + band_fade * (band - band_bg)
-
-        image = background.copy()
-        image[VIEW_Y0:VIEW_Y1] = band
-        blit_mask(image, counter_mask(n, glyphs), count_x, COUNT_Y, text_c)
-        for mask, start, end in labels:
-            alpha = float(
-                smoothstep((now - start) / 0.3) * smoothstep((end - now) / 0.3)
+        # The two knights and the edge each is drawing right now.
+        lift = np.sin(np.pi * u)
+        # During the pause on the square the coral edge cools into the colour it
+        # has as a finished trail edge at the start of the next hop: no pop.
+        settle = float(smoothstep((s - np.floor(s) - MOVE) / (1 - MOVE)))
+        done = FLOOR + (1 - FLOOR) * np.exp(-(1 - MOVE) / TAU)
+        done = lut[int(255 * done)] * (0.25 + 0.75 * done)
+        edge = head + settle * (done - head)
+        for k in (m, (m + HOPS) % (2 * HOPS)):
+            a, b = local[k], local[(k + 1) % (2 * HOPS)]
+            pos = a + u * (b - a)
+            if u > 0:
+                line(light, a, pos, edge, 3)
+            radius = KNIGHT_R * (1 + 0.45 * lift)
+            centre = (int(pos[0]), int(pos[1]))
+            cv2.circle(light, centre, int(16 * radius), head_c, -1, cv2.LINE_AA, 4)
+            cv2.circle(
+                light,
+                centre,
+                int(16 * radius * 0.4),
+                (235.0, 240.0, 255.0),
+                -1,
+                cv2.LINE_AA,
+                4,
             )
-            if start == 0.0:
-                alpha = float(smoothstep((end - now) / 0.3))
-            if alpha > 0:
-                colour = accent_c if start > 13.0 else text_c
-                blit_mask(image, mask, WIDTH // 2, LABEL_Y, colour, alpha, "centre")
-        fade = float(smoothstep((DURATION - now) / FADE_OUT))
-        if fade < 1:
-            image = background + fade * (image - background)
+
+        small = cv2.resize(
+            light,
+            (side // GLOW_SCALE, side // GLOW_SCALE),
+            interpolation=cv2.INTER_AREA,
+        )
+        small = cv2.GaussianBlur(small, (0, 0), GLOW_SIGMA)
+        glow = cv2.resize(small, (side, side), interpolation=cv2.INTER_LINEAR)
+        region = crop + light + GLOW * glow
+        image = background_u8.copy()
+        image[cy0 : cy0 + side, cx0 : cx0 + side] = np.clip(region, 0, 255)
         return image
 
-    render_frames(settings, render, FRAME_COUNT, hook=HOOK, hook_y=HOOK_Y, hook_colour=HOOK_COLOUR)
-    bed = settings.audio_tag if settings.audio_tag in BEDS else BED
-    track = soundtrack(pos, hw, time_of, bed, settings.audio_rng)
+    render_frames(settings, render, FRAME_COUNT)
+    track = ambient(tour, degree, settings.audio_tag, settings.audio_rng)
     settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 
 
-def soundtrack(pos, hw, time_of, bed, rng):
+def ambient(tour, degree, variant, rng):
     """
-    Ambient bed with sparse gamelan bells, on the timeline of the walk (one-shot).
-    See generate() for the mapping.
-    """
-    style = STYLES[STYLE]
-    root = int(rng.choice(style.roots))
-    scale = Scale(root, style.mode)  # pelog bells
-    track = audio.silence(DURATION)
-    hw_time = float(time_of[hw])
+    The posted soundtrack: a sustained bed with sparse chimes, all loop-periodic.
 
-    # Bed: (start, end, semitones above root - 12, lowpass from, to, velocity)
-    sections = [
-        (0.0, SYMMETRIC_END, (0, 7, 12), 700.0, 1000.0, 0.26),
-        (SYMMETRIC_END, 4.75, (0, 3, 7), 800.0, 900.0, 0.28),
-        (4.75, 7.1, (-4, 0, 3), 800.0, 900.0, 0.28),
-        (7.1, hw_time, (1, 5, 8), 800.0, 1100.0, 0.28),
-        (hw_time, DURATION, (0, 7, 12, 15), 1100.0, 2400.0, 0.32),
-    ]
-    n = len(track)
-    for start, end, chord, cut0, cut1, velocity in sections:
-        layer = audio.silence(DURATION)
-        length = end - start + 0.4
-        attack = 0.5 if start == 0.0 else 1.2
-        for i, semis in enumerate(chord):
-            midi = root - 12 + semis
+    Bed: I IV vi V in major, one chord per eight hops (3.75 s), as soft pads (and a
+    quiet "u" choir; the "strings" variant swaps the choir for strings and chimes
+    only on squares with at most three moves). Chimes:
+    every hop both knights land at once on mirrored squares p and 63 - p, which have
+    the same number of knight moves. If that number is at most CHIME_DEGREE (corner
+    and edge regions), two kalimba tines sound, one per knight: pitch from the
+    square's height on the board within the current chord's tones, pan from its x.
+    Corners (2 moves) ring loudest with an octave above, squares with 4 moves
+    softest. A hop-synced echo and a long room; circular throughout,
+    master(loop=True).
+    """
+    root = int(rng.choice(ROOTS))
+    scale = Scale(root, "major")
+    track = audio.silence(DURATION)
+    bar = 8 * HOP_TIME
+    bed = audio.silence(DURATION)
+    for i, chord_degree in enumerate(PROGRESSION):
+        start = i * bar
+        notes = scale.chord(chord_degree, 3)
+        for j, midi in enumerate(notes):
             hz = float(audio.midi_to_hz(midi))
-            held = audio.pad(
-                hz, length, velocity, attack=attack, release=2.2, brightness=0.35
-            )
-            audio.add(layer, held, start - 0.2, circular=False)
-            upper = float(audio.midi_to_hz(midi + 12))
-            if bed == "strings":
+            held = audio.pad(hz, bar, 0.30, attack=1.4, release=2.6, brightness=0.35)
+            audio.add(bed, held, start - 0.6)
+            if variant == "strings":
                 voice = audio.strings(
-                    upper,
-                    length,
-                    0.13,
-                    attack=attack + 0.3,
-                    release=2.2,
+                    float(audio.midi_to_hz(midi + 12)),
+                    bar,
+                    0.16,
+                    attack=1.6,
+                    release=2.4,
                     brightness=0.3,
                 )
             else:
                 voice = audio.choir(
-                    upper, length, 0.15, attack=attack + 0.3, release=2.2, vowel="u"
+                    float(audio.midi_to_hz(midi + 12)),
+                    bar,
+                    0.17,
+                    attack=1.6,
+                    release=2.4,
+                    vowel="u",
                 )
-            audio.add(layer, voice, start - 0.2, circular=False)
-        tt = np.clip((np.arange(n) / audio.SAMPLE_RATE - start) / (end - start), 0, 1)
-        dark = audio.lowpass(layer, cut0, circular=False)
-        bright = audio.lowpass(layer, cut1, circular=False)
-        track += dark * (1 - tt)[:, None] + bright * tt[:, None]
+            audio.add(bed, voice, start - 0.6)
+    bed = audio.lowpass(bed, 2200.0)
+    track += bed
 
-    # Bells: the ant's distance from its start beats its record.
-    bells = audio.silence(DURATION)
-    origin = pos[0]
-    offset = pos - origin
-    dist = np.hypot(offset[:, 0], offset[:, 1])
-    record = np.flatnonzero(dist[1:] > np.maximum.accumulate(dist)[:-1]) + 1
-    last_bell = -1.0
+    chimes = audio.silence(DURATION)
+    threshold = CHIME_DEGREE - (variant == "strings")  # strings: corner regions only
     count = 0
-    for k in record[record < hw]:
-        when = float(time_of[k])
-        if when - last_bell < MIN_GAP:
-            continue
-        last_bell = when
-        angle = np.arctan2(-offset[k, 0], offset[k, 1]) % (2 * np.pi)
-        degree = int(angle / (2 * np.pi) * 5) % 5
-        octave = 1 if when < SYMMETRIC_END else 0
-        x = np.clip(offset[k, 1] / 30.0, -1, 1)
-        tone = style.voice(scale.hz(degree, octave), 0.32 + 0.1 * (octave == 0))
-        audio.add(bells, audio.pan(tone, 0.6 * x), when, circular=False)
-        count += 1
-    first = style.voice(scale.hz(0, 1), 0.3)
-    audio.add(bells, first, 0.05, circular=False)
-
-    # The highway: a low gong at its start, then its steady beat.
-    gong = audio.bell(float(audio.midi_to_hz(root - 12)), 0.5, length=6.0)
-    low = style.bass(float(audio.midi_to_hz(root - 12)), 0.4)
-    audio.add(bells, gong, hw_time, circular=False)
-    audio.add(bells, low, hw_time, circular=False)
-    beats = np.arange(hw + PULSE * PERIOD, STEPS, PULSE * PERIOD)
-    for i, k in enumerate(beats):
-        when = float(time_of[k])
-        degree = FIGURE[i % len(FIGURE)]
-        tone = style.voice(scale.hz(degree, 1), 0.3)
-        audio.add(bells, audio.pan(tone, 0.25 * (-1) ** i), when, circular=False)
-        if i % 2 == 1:
-            audio.add(bells, style.bass(scale.hz(0, -1), 0.3), when, circular=False)
-    bells = audio.lowpass(bells, 5500.0, circular=False)
-    bells = audio.delay(bells, 0.42, feedback=0.35, wet=0.25, circular=False)
-    track += bells
-    track = audio.highpass(track, 80.0, circular=False)
-    track = audio.reverb(track, rng, rt60=5.0, wet=0.42, tone=3800.0, circular=False)
+    for k in range(HOPS):
+        landing = (k + MOVE) * HOP_TIME
+        chord_degree = PROGRESSION[int(k // 8) % len(PROGRESSION)]
+        tones = sorted(
+            {m + 12 * o for m in scale.chord(chord_degree, 3) for o in (1, 2, 3)}
+        )
+        tones = [m for m in tones if root + 16 <= m <= root + 36]
+        for square in (tour[(k + 1) % len(tour)], tour[(k + 1 + HOPS) % len(tour)]):
+            moves = degree[square]
+            if moves > threshold:
+                continue
+            r, c = divmod(square, N)
+            midi = tones[round((N - 1 - r) / (N - 1) * (len(tones) - 1))]
+            velocity = {2: 0.55, 3: 0.42, 4: 0.28}[moves]
+            position = 0.8 * (c - (N - 1) / 2) / ((N - 1) / 2)
+            note = audio.kalimba(float(audio.midi_to_hz(midi)), velocity, 3.0)
+            audio.add(chimes, audio.pan(note, position), landing)
+            if moves == 2:
+                high = audio.kalimba(float(audio.midi_to_hz(midi + 12)), 0.3, 3.0)
+                audio.add(chimes, audio.pan(high, position), landing + 0.03)
+            count += 1
+    chimes = audio.lowpass(chimes, 5000.0, order=4)
+    chimes = audio.delay(chimes, 2 * HOP_TIME, feedback=0.35, wet=0.3)
+    track += chimes
+    track = audio.highpass(track, 80.0)
+    track = audio.reverb(track, rng, rt60=4.5, wet=0.42, tone=4200.0)
     logger.info(
-        f"Soundtrack ({bed}): root {root}, {count} record bells, "
-        f"{len(beats)} highway bells, highway at {hw_time:.2f} s"
+        f"Ambient soundtrack ({variant or 'choir'}): root {root}, {count} chimes"
     )
-    return audio.master(track, loop=False)
+    return audio.master(track)
 
 
 if __name__ == "__main__":

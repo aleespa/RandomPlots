@@ -1,428 +1,546 @@
 """
-Why a Cheetah's Tail Ends in Rings
+The Room You Can't Light
 
-A cheetah's coat drawn by one equation: the spots on its body and the rings on
-its tail are the same Turing pattern. Static settles into spots on the flank,
-then the pattern spreads down the tail, and where the tail grows thin the
-spots have no room left and turn into rings.
+A room of mirrors that no lamp can fully light. Three coloured lights drift
+around the central hall and their light bounces off the walls forever, yet the
+two side wings stay pitch black, though they open wide onto the glowing domes.
 
-In 1952 Alan Turing showed that chemicals reacting and spreading through skin
-can make spots or stripes with a natural size of their own. The biologist James
-Murray saw what follows: a broad patch of skin has room for spots, but a tail
-narrower than about one spot can only fit bands across it. So a spotted animal
-can have a ringed tail, but a striped animal can never have a spotted one.
-Cheetahs, jaguars and genets all agree.
+The trick is Roger Penrose's, from 1958. Each dome is half an ellipse, and
+the thin walls end exactly at its two focal points. In an elliptical mirror, a
+ray passing between the foci always bounces back between them; a ray passing
+outside them stays outside. Light from the hall can only fall back into the
+hall, wherever the lamp stands.
 
-∂u/∂t = ru − (1 + ∇²)²u + gu² − u³
+Then two more lights are lit in the wings. Wherever they wander, they light
+both wings, even the far one, but never the hall between them. Two worlds in
+one room that never meet. Then, one by one, the lights go out.
 
-Listen: a Rhodes chord as the spots appear, then a note for every ring that
-forms down the tail, pitched by its height, over a soft lo-fi beat. The home
-chord lands at the tip.
+The music changes chord as each world lights up, with one soft note for
+every new light.
 
 Made with Python & PyTorch. Sound synthesized in NumPy.
-#turingpatterns #mathematicalbiology #mathart #generativeart #randomplots
+#penroseunilluminableroom #optics #billiards #mathart #randomplots
 """
 
 import gc
 
+import cv2
 import numpy as np
 import torch
-import torch.nn.functional as F
 from loguru import logger
-from scipy.interpolate import CubicSpline
 
 from common import audio
-from common.gpu import select_device, wide_blur
+from common.gpu import blur, gaussian_kernel, select_device, wide_blur
 from common.image_processing import ImageProcessingSettings
-from common.music import STYLES, Scale, beat, quantize
+from common.music import Scale
 from common.video import (
     FPS,
     HEIGHT,
     WIDTH,
     frame_count,
-    palette_lut,
     render_frames,
     smoothstep,
 )
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = 'Why do cheetah tails end in rings?'
-HOOK_Y = 230  # placed by hand
+HOOK = "A room no light can fill"
+HOOK_Y = 560
 HOOK_COLOUR = "#f4f0e7"
 
-DURATION = 15.0  # seconds
+DURATION = 15.0
 FRAME_COUNT = frame_count(DURATION)
-FADE = 0.4  # s of fade to the background at the end
 
-# --- The animal (screen pixels, y down) ------------------------------------------
-BODY = (300.0, -260.0, 760.0, 900.0)  # flank: ellipse centre x, y and semi-axes
-TAIL = [  # centreline of the tail, from inside the flank to the curled tip
-    (600.0, 260.0),
-    (800.0, 560.0),
-    (900.0, 860.0),
-    (840.0, 1120.0),
-    (660.0, 1320.0),
-    (480.0, 1500.0),
-    (400.0, 1680.0),
-    (450.0, 1830.0),
-    (570.0, 1860.0),
-    (630.0, 1770.0),
-]
-TAIL_R = (175.0, 27.0, 2.2)  # radius at the root, at the tip, taper exponent
-BLEND = 60.0  # px: smooth union of flank and tail
-BODY_MARGIN = (
-    80.0  # px: the flank's pattern runs on past its edge (cropped, no edge effects)
+# --- The room (px, y up, origin at the centre of the frame) ------------------------
+SEMI_A, SEMI_B = 515.0, 400.0  # each dome is the half-ellipse x^2/a^2 + y'^2/b^2 = 1
+HALF_H = 505.0  # the domes' flat sides sit at y = +-HALF_H
+FOCUS = float(np.sqrt(SEMI_A**2 - SEMI_B**2))  # the partitions stand at x = +-FOCUS
+WING_X = (FOCUS + SEMI_A) / 2  # centre line of each wing
+CENTRE = (WIDTH / 2, HEIGHT / 2)
+
+# --- The lights -----------------------------------------------------------------------
+# Each wanders on a Lissajous path inside its region: centre (px), amplitude (px),
+# cycles over the clip, phase (rad), then lit at s and its colour in linear RGB.
+LIGHTS = (
+    dict(
+        home="hall",
+        centre=(0, -170),
+        amp=(250, 290),
+        cycles=(1.4, 1.0),
+        phase=(0.0, -1.2),
+        lit=0.0,
+        off=13.1,
+        colour=(1.0, 0.46, 0.10),
+        gain=0.45,
+    ),
+    dict(
+        home="hall",
+        centre=(0, 170),
+        amp=(240, 280),
+        cycles=(1.1, 1.5),
+        phase=(2.2, 0.4),
+        lit=1.6,
+        off=12.45,
+        colour=(1.0, 0.14, 0.40),
+        gain=0.75,
+    ),
+    dict(
+        home="hall",
+        centre=(0, 0),
+        amp=(230, 420),
+        cycles=(0.8, 1.2),
+        phase=(4.0, 2.6),
+        lit=3.2,
+        off=11.8,
+        colour=(0.40, 1.0, 0.22),
+        gain=0.7,
+    ),
+    dict(
+        home="wing",
+        centre=(-WING_X, 0),
+        amp=(52, 410),
+        cycles=(1.6, 1.0),
+        phase=(1.0, 0.0),
+        lit=6.0,
+        off=11.15,
+        colour=(0.10, 0.70, 1.0),
+        gain=0.85,
+    ),
+    dict(
+        home="wing",
+        centre=(WING_X, 0),
+        amp=(52, 410),
+        cycles=(1.3, 0.85),
+        phase=(3.0, 3.1),
+        lit=8.0,
+        off=10.5,
+        colour=(0.55, 0.28, 1.0),
+        gain=0.85,
+    ),
 )
-SPACING = 3.0  # px between centreline samples
+OFF_SPEED = 2400.0  # px/s: the dark front chasing a switched-off light's last rays
+RAYS = 3000  # per light, at fixed angles so the texture moves smoothly with the lamp
+SPEED = 900.0  # px of path per second, while a light's first rays spread out
+HEAD_START = 0.0  # px the first light's rays have already run at t = 0
+REACH = 3600.0  # px of path drawn per ray once the light has spread
+FADE_LEN = 1000.0  # px: rays dim as exp(-path / FADE_LEN), like light losing energy
+STEP = 1.5  # px between samples along each ray
+MAX_BOUNCES = 80  # grazing rays that hop more often than this stop early
+CHUNK = 400  # samples per ray per GPU batch
 
-# --- Swift-Hohenberg: u_t = r u - (1 + lap)^2 u + g u^2 - u^3 ---------------------
-CELL = 2  # screen px per grid cell: the field lives on a 540 x 960 grid
-WAVELENGTH = 56.0  # screen px per pattern wavelength (2 pi in SH units)
-R_IN, R_OUT = 0.18, -0.6  # control parameter inside the skin / outside it
-G = 1.6  # quadratic term: favours hexagonal spots
-DT = 0.3
-NOISE0 = 0.05  # initial static
-FORCING = 3e-3  # a fixed whisper of noise everywhere, the seed of the tail's rings
-T_END = 330.0  # sim time at the end of the run
-SIM_END = 0.88  # fraction of the video by which sim time reaches T_END
-EASE = 0.3  # fraction of that run spent slowing down
-FRONT_T = (
-    10.0,
-    290.0,
-)  # sim times at which the switch-on front leaves the root / reaches the tip
-FRONT_SOFT = 30.0  # px
+# --- Look -----------------------------------------------------------------------------
+BACKGROUND = (0.012, 0.010, 0.016)
+EXPOSURE, GAMMA = 0.42, 0.8  # light = 1 - exp(-EXPOSURE * density^GAMMA)
+SOFT = 1.0  # px blur of the ray density
+SPARK_TRAIL, SPARK_GAIN = (
+    28,
+    0.06,
+)  # samples of comet trail at each spreading ray's head
+GLOWS = ((10.0, 2, 0.10), (40.0, 8, 0.06))  # (sigma px, shrink, gain) halos
+WALL_COLOUR, WALL_ALPHA, WALL_WIDTH = (0.86, 0.80, 0.70), 0.7, 3
+FLAME_SIGMA = 7.0  # px
 
-# --- Look -------------------------------------------------------------------------
-BACKGROUND = "#0a0d12"
-PELT = ["#2a1608", "#7a4618", "#c9862f", "#e8b25a", "#f7dfa6"]  # shadow .. highlight
-INK = "#160d08"
-LIGHT = np.array([-0.45, -0.55, 0.7])
-
-# --- Sound ------------------------------------------------------------------------
-STYLE = "lofi_keys"  # common.music.STYLES; an --audio-only tag naming one overrides it
-BPM = 80.0
-BASS_LINE = (0, 3, 0, 4, 0)
-
-
-def sim_time(t):
-    """
-    Sim time at video time t (seconds): steady, then easing to a stop at T_END
-    at SIM_END * DURATION (the last EASE of the way decelerates linearly).
-    """
-    x = np.clip(np.asarray(t, float) / (SIM_END * DURATION), 0.0, 1.0)
-    y = np.clip(x - (1.0 - EASE), 0.0, None)
-    return T_END * (x - y * y / (2.0 * EASE)) / (1.0 - EASE / 2.0)
+# --- Sound ----------------------------------------------------------------------------
+SOUNDS = {  # --audio-only tag: (bed, accent)
+    "glow": ("choir", "bell"),
+    "strings": ("strings", "pluck"),
+    "drone": ("drone", "piano"),
+}
+SOUND = "strings"  # the default; an --audio-only tag naming another wins
+ROOTS = range(50, 56)  # home key, MIDI
 
 
-def front_s(tau, length):
-    """Arc length of the switch-on front along the tail at sim time tau."""
-    x = np.clip((tau - FRONT_T[0]) / (FRONT_T[1] - FRONT_T[0]), 0.0, 1.0)
-    return -2 * FRONT_SOFT + x * (length + 4 * FRONT_SOFT)
-
-
-def centreline():
-    """Tail centreline sampled every SPACING px: points (M, 2), arc length, radius."""
-    p = np.array(TAIL)
-    chord = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))])
-    spline = CubicSpline(chord, p, bc_type="natural")
-    fine = spline(np.linspace(0, chord[-1], 20000))
-    seg = np.concatenate(
-        [[0], np.cumsum(np.linalg.norm(np.diff(fine, axis=0), axis=1))]
+def position(light: dict, seconds: float) -> tuple[float, float]:
+    u = seconds / DURATION * 2 * np.pi
+    return tuple(
+        c + a * np.sin(k * u + p)
+        for c, a, k, p in zip(
+            light["centre"], light["amp"], light["cycles"], light["phase"]
+        )
     )
-    s = np.arange(0, seg[-1], SPACING)
-    points = np.stack([np.interp(s, seg, fine[:, k]) for k in range(2)], axis=1)
-    r0, r1, power = TAIL_R
-    radius = r1 + (r0 - r1) * (1 - s / s[-1]) ** power
-    return points, s, radius
 
 
-def anatomy(device, scale):
+def gone(light: dict, seconds: float) -> float:
+    """How much of a light's path is already dark: 0 until it is switched off."""
+    return max(0.0, OFF_SPEED * (seconds - light["off"]))
+
+
+def reach(light: dict, seconds: float) -> float:
+    """How far a light's rays run at `seconds`: spreading at SPEED, then REACH."""
+    if seconds < light["lit"]:
+        return 0.0
+    head = HEAD_START if light["lit"] == 0 else 0.0
+    return min(REACH, head + SPEED * (seconds - light["lit"]))
+
+
+def wall_hit(p: torch.Tensor, d: torch.Tensor):
+    """Distance along d from each p (inside the room) to the next wall, and its normal."""
+    best = torch.full_like(p[:, 0], float("inf"))
+    normal = torch.zeros_like(p)
+    for side in (1.0, -1.0):  # the two domes, centred at (0, +-HALF_H)
+        qx, qy = p[:, 0], p[:, 1] - side * HALF_H
+        dx, dy = d[:, 0], d[:, 1]
+        qa = dx**2 / SEMI_A**2 + dy**2 / SEMI_B**2
+        qb = 2 * (qx * dx / SEMI_A**2 + qy * dy / SEMI_B**2)
+        qc = qx**2 / SEMI_A**2 + qy**2 / SEMI_B**2 - 1
+        disc = qb * qb - 4 * qa * qc
+        root = torch.sqrt(disc.clamp_min(0))
+        for s in ((-qb - root) / (2 * qa), (-qb + root) / (2 * qa)):
+            y = qy + s * dy
+            ok = (disc > 0) & (s > 1e-6) & (side * y >= -1e-9) & (s < best)
+            best = torch.where(ok, s, best)
+            n = torch.stack([(qx + s * dx) / SEMI_A**2, y / SEMI_B**2], 1)
+            n = n / n.norm(dim=1, keepdim=True)
+            normal = torch.where(ok[:, None], n, normal)
+    across = torch.tensor([1.0, 0.0], dtype=p.dtype, device=p.device)
+    for x in (SEMI_A, -SEMI_A, FOCUS, -FOCUS):  # outer walls and the two partitions
+        s = (x - p[:, 0]) / d[:, 0]
+        y = p[:, 1] + s * d[:, 1]
+        ok = (s > 1e-6) & (y.abs() <= HALF_H) & (s < best)
+        best = torch.where(ok, s, best)
+        normal = torch.where(ok[:, None], across, normal)
+    return best, normal
+
+
+def trace(sources: torch.Tensor, angles: torch.Tensor, lengths: torch.Tensor, bounces):
     """
-    Signed distance to the animal, shading normal and tail arc length on a grid
-    `scale` screen px per cell: (sdf, nx, ny, s_tail, w_tail), each (H, W).
+    Bounce one ray per row of `sources`/`angles` until it has run its `lengths`
+    px (or `bounces` reflections): the arc length at which each straight segment
+    starts, its start point and direction, (rays, segments) tensors, plus the arc
+    length where each ray's traced path ends.
     """
-    points, s, radius = centreline()
-    h, w = HEIGHT // scale, WIDTH // scale
-    ys = (torch.arange(h, device=device, dtype=torch.float32) + 0.5) * scale
-    xs = (torch.arange(w, device=device, dtype=torch.float32) + 0.5) * scale
-    yy, xx = torch.meshgrid(ys, xs, indexing="ij")
-    c = torch.tensor(points, device=device, dtype=torch.float32)
-    rad = torch.tensor(radius, device=device, dtype=torch.float32)
-    arc = torch.tensor(s, device=device, dtype=torch.float32)
-    d_tail = torch.empty(h, w, device=device)
-    best = torch.empty(h, w, device=device, dtype=torch.long)
-    rows = max(1, 2_000_000 // (w * len(points)) * 8)
-    for i in range(0, h, rows):
-        px = xx[i : i + rows, :, None] - c[:, 0]
-        py = yy[i : i + rows, :, None] - c[:, 1]
-        d = torch.sqrt(px * px + py * py) - rad
-        d_tail[i : i + rows], best[i : i + rows] = d.min(dim=-1)
-    tx = (xx - c[best, 0]) / rad[best]
-    ty = (yy - c[best, 1]) / rad[best]
-    s_tail = arc[best]
-
-    cx, cy, a, b = BODY
-    qx, qy = (xx - cx) / a, (yy - cy) / b
-    q = torch.sqrt(qx * qx + qy * qy)
-    d_body = (q - 1.0) * min(a, b)
-
-    k = BLEND
-    h = (0.5 + 0.5 * (d_body - d_tail) / k).clamp(0, 1)
-    sdf = d_body + h * (d_tail - d_body) - k * h * (1 - h)
-    # Inside the flank the flank wins (shading, pattern); the tail takes over
-    # only once it has left it.
-    x = ((d_body + 0.5 * k) / (1.5 * k)).clamp(0, 1)
-    w_tail = h * x * x * (3 - 2 * x)
-    nx = w_tail * tx + (1 - w_tail) * qx
-    ny = w_tail * ty + (1 - w_tail) * qy
-    return sdf, nx, ny, s_tail, w_tail, float(s[-1])
+    p = sources.clone()
+    d = torch.stack([torch.cos(angles), torch.sin(angles)], 1)
+    s = torch.zeros_like(angles)
+    keep = [(s, p, d)]
+    for _ in range(bounces):
+        active = s <= lengths
+        if not bool(active.any()):
+            break
+        step, n = wall_hit(p, d)
+        p = torch.where(active[:, None], p + step[:, None] * d, p)
+        reflected = d - 2 * (d * n).sum(1, keepdim=True) * n
+        reflected = reflected / reflected.norm(dim=1, keepdim=True)
+        d = torch.where(active[:, None], reflected, d)
+        s = torch.where(active, s + step, torch.full_like(s, float("inf")))
+        keep.append((s, p, d))
+    step, _ = wall_hit(p, d)
+    end = torch.where(s <= lengths, s + step, lengths)  # cut short after `bounces`
+    starts, points, dirs = (torch.stack(k, 1) for k in zip(*keep))
+    return starts, points, dirs, torch.minimum(end, lengths)
 
 
-def soundtrack(rings, body_time, tip_time, style_name, rng):
+def in_wing(x, y):
+    return (x.abs() > FOCUS) & (x.abs() < SEMI_A) & (y.abs() < HALF_H)
+
+
+def in_hall(x, y):
+    return (x.abs() < FOCUS) & (y.abs() < HALF_H)
+
+
+def walls() -> np.ndarray:
+    """The mirrors as an alpha mask (H, W), drawn at 4x and shrunk."""
+    big = np.zeros((HEIGHT * 4, WIDTH * 4), np.uint8)
+    u = np.linspace(0, np.pi, 1500)
+    dome = np.stack([SEMI_A * np.cos(u), HALF_H + SEMI_B * np.sin(u)], 1)
+    outline = np.concatenate([dome, dome[::-1] * [1, -1]])
+    lines = [outline]
+    for x in (FOCUS, -FOCUS):
+        lines.append(np.array([[x, HALF_H], [x, -HALF_H]]))
+    for pts, closed in zip(lines, (True, False, False)):
+        pix = np.stack([CENTRE[0] + pts[:, 0], CENTRE[1] - pts[:, 1]], 1)
+        cv2.polylines(
+            big,
+            [np.round(pix * 16 * 4).astype(np.int32)],
+            closed,
+            255,
+            WALL_WIDTH * 4,
+            cv2.LINE_AA,
+            4,
+        )
+    for x in (FOCUS, -FOCUS):  # the foci, where the partitions end
+        for y in (HALF_H, -HALF_H):
+            centre = (int(4 * (CENTRE[0] + x)), int(4 * (CENTRE[1] - y)))
+            cv2.circle(big, centre, 4 * WALL_WIDTH * 2, 255, -1, cv2.LINE_AA)
+    mask = cv2.resize(big, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
+    return mask.astype(np.float32) / 255.0
+
+
+def soundtrack(sound: str, rng: np.random.Generator):
     """
-    Lo-fi keys. A brush of noise for the static, the flank's spots condensing
-    as a rolled Rhodes chord; then every
-    ring that forms down the tail strikes one Rhodes note, pitch by its height
-    on screen (higher up, higher note), pan by its x, softer as the tail thins,
-    pulled 70 % onto an eighth-note grid at BPM. A soft kick/tick beat and a
-    Rhodes bass walk BASS_LINE underneath once the spots are in, and the home
-    chord lands as the last ring forms at the tip.
+    An ambient loop on the timeline of the picture: no beat, no note per
+    bounce. A sustained bed holds a chord per chapter -- I while the hall
+    lights come on, vi when the first wing light proves the wings are a world
+    of their own, IV with the second, I again as the lights go out -- and its
+    lowpass opens as the room fills with light and closes as it empties.
+    The lights go out last-lit first, each with a softer accent falling down
+    the home chord. Each light gets one soft accent when it is lit, on a tone of the chord
+    that is sounding, panned to where it stands (x / SEMI_A); hall lights sit
+    in the middle register, wing lights an octave lower. A long delay and room.
+
+    `sound` picks the voices (SOUNDS): "glow" pad + "u" choir + bells,
+    "strings" a string section + harp plucks, "drone" a low pad drone + felt
+    piano. A loop: every voice and tail wraps round (circular), so the final
+    I chord flows back into the opening one.
     """
-    style = STYLES[style_name]
-    scale = Scale(int(rng.choice(style.roots)), style.mode)
+    bed_voice, accent = SOUNDS[sound]
+    root = int(rng.choice(ROOTS))
+    scale = Scale(root, "major")
     track = audio.silence(DURATION)
-    kw = dict(circular=False)
-    end = min(tip_time + 0.3, DURATION - 2.0)
-
-    hiss = audio.lowpass(audio.tick(rng, 0.5, 0.25, 2500.0), 5000.0, circular=False)
-    audio.add(track, audio.pan(hiss, -0.2), 0.0, **kw)  # the static
-    roll = max(0.12, body_time - 0.35)
-    for i, degree in enumerate((0, 2, 4, 6, 9)):  # the spots condense
-        note = style.voice(scale.hz(degree), 0.35 + 0.05 * i)
-        audio.add(track, audio.pan(note, -0.4 + 0.2 * i), roll + 0.09 * i, **kw)
-
-    if len(rings):
-        times = quantize([r[0] for r in rings], DURATION, BPM, 2, amount=0.7)
-        last = -1.0
-        for when, (_, x, y, width) in sorted(zip(times, rings)):
-            if when - last < 0.11 or when > end - 0.05:
-                continue
-            last = when
-            degree = int(round(11 - 13 * y / HEIGHT))
-            velocity = 0.3 + 0.35 * np.clip(width / (2 * TAIL_R[0]), 0, 1)
-            note = audio.pan(
-                style.voice(scale.hz(degree), velocity), 1.3 * (x / WIDTH - 0.5)
+    wings = sorted(light["lit"] for light in LIGHTS if light["home"] == "wing")
+    first_off = min(light["off"] for light in LIGHTS)
+    chapters = [  # (degree, start, end)
+        (0, 0.0, wings[0] + 0.4),
+        (5, wings[0] - 0.4, wings[1] + 0.4),
+        (3, wings[1] - 0.4, first_off + 0.6),
+        (0, first_off - 0.4, DURATION),
+    ]
+    bed = audio.silence(DURATION)
+    for c, (degree, start, end) in enumerate(chapters):
+        notes = scale.chord(degree, 4 if c == len(chapters) - 1 else 3, octave=-1)
+        if c == len(chapters) - 1:
+            notes[-1] = scale.note(degree + 8, -1)  # add9 instead of the 7th
+        attack = 0.6 if start == 0.0 else 1.8
+        for i, midi in enumerate(notes):
+            hz = float(audio.midi_to_hz(midi))
+            if bed_voice == "strings":
+                held = audio.strings(hz, end - start, 0.22, attack=attack, release=2.4)
+            else:
+                held = audio.pad(hz, end - start, 0.26, attack=attack, release=2.4)
+            pos = 0.45 * (i - (len(notes) - 1) / 2)
+            audio.add(bed, audio.pan(held[:, 0], pos), start, circular=True)
+        low = float(audio.midi_to_hz(notes[0] - 12))
+        audio.add(
+            bed, audio.pad(low, end - start, 0.28, attack=attack), start, circular=True
+        )
+    seconds = np.arange(len(bed)) / audio.SAMPLE_RATE
+    last_lit = max(light["lit"] for light in LIGHTS)
+    t = np.interp(seconds, [0, last_lit, first_off, DURATION], [0, 1, 1, 0])[:, None]
+    dark = audio.lowpass(bed, 450.0, circular=True)
+    bright = audio.lowpass(bed, 2200.0, circular=True)
+    track += dark * (1 - t) + bright * t
+    if bed_voice == "choir":
+        for midi in scale.chord(0, 3):
+            voice = audio.choir(
+                float(audio.midi_to_hz(midi)),
+                DURATION - 0.5,
+                0.14,
+                attack=3.0,
+                release=3.0,
+                vowel="u",
             )
-            audio.add(track, note, when, **kw)
+            audio.add(track, voice, 0.3, circular=True)
+    elif bed_voice == "drone":
+        drone = audio.pad(float(audio.midi_to_hz(root - 24)), DURATION, 0.3, attack=1.0)
+        audio.add(track, drone, 0.0, circular=True)
 
-    step = beat(BPM)
-    start = np.ceil(body_time / step) * step
-    for i, when in enumerate(np.arange(start, end, step)):
-        if i % 2 == 0:
-            audio.add(track, audio.kick(0.4, 55.0), when, **kw)
-        audio.add(
-            track, audio.pan(audio.tick(rng, 0.18, 0.04), 0.3), when + step / 2, **kw
-        )
-    for i, when in enumerate(np.arange(start, end, 4 * step)):
-        bass = style.bass(scale.hz(BASS_LINE[i % len(BASS_LINE)], -1), 0.55, length=4.0)
-        audio.add(track, bass, when, **kw)
-    for degree in (0, 2, 4):
-        audio.add(
-            track,
-            audio.pad(scale.hz(degree, -1), end - body_time, 0.1, 2.0, 2.5, 0.25),
-            body_time,
-            **kw,
-        )
-
-    for i, degree in enumerate((0, 2, 4, 6, 7)):  # the home chord at the tip
-        audio.add(track, style.voice(scale.hz(degree), 0.5), end + 0.04 * i, **kw)
-    audio.add(track, style.bass(scale.hz(0, -1), 0.6, length=4.0), end, **kw)
-    track = audio.lowpass(track, 6000.0, circular=False)
-    return audio.master(style.room(track, rng, circular=False), loop=False)
+    tones = {0: (0, 2, 4), 5: (5, 7, 9), 3: (3, 5, 7)}  # chord tones per chapter
+    for n, light in enumerate(LIGHTS):
+        lit = light["lit"]
+        degree = next(d for d, s, e in reversed(chapters) if s <= lit + 0.4)
+        tone = tones[degree][n % 3]
+        octave = 0 if light["home"] == "hall" else -1
+        hz = scale.hz(tone, octave)
+        if accent == "bell":
+            note = audio.bell(hz, 0.3, length=6.0)
+        elif accent == "pluck":
+            note = audio.pluck(hz, 0.4, length=4.0)
+        else:
+            note = audio.piano(hz, 0.34, length=5.0)
+        x, _ = position(light, lit)
+        audio.add(track, audio.pan(note, 0.7 * x / SEMI_A), lit + 0.03, circular=True)
+    # The lights going out, last lit first: a falling line down the home chord.
+    outs = sorted(LIGHTS, key=lambda light: light["off"])
+    for n, light in enumerate(outs):
+        hz = scale.hz((4, 2, 1, 0, -3)[n] if len(outs) == 5 else -n, 0)
+        velocity = 0.32 - 0.03 * n
+        if accent == "bell":
+            note = audio.bell(hz, velocity, length=6.0)
+        elif accent == "pluck":
+            note = audio.pluck(hz, velocity + 0.05, length=4.0)
+        else:
+            note = audio.piano(hz, velocity, length=5.0)
+        x, _ = position(light, light["off"])
+        audio.add(track, audio.pan(note, 0.7 * x / SEMI_A), light["off"], circular=True)
+    track = audio.highpass(track, 50.0, circular=True)
+    track = audio.delay(track, 0.5, feedback=0.42, wet=0.24, circular=True)
+    track = audio.reverb(track, rng, rt60=5.5, wet=0.45, tone=3800.0, circular=True)
+    logger.info(f"Ambient soundtrack ({sound}): root MIDI {root}")
+    return audio.master(track, loop=True)
 
 
 def generate(settings: ImageProcessingSettings = None):
     """
-    Murray's tail theorem with a Turing pattern, as a one-shot.
+    Penrose's unilluminable room, lit by five wandering coloured lights.
 
-    The pattern is the Swift-Hohenberg equation, the generic model of a Turing
-    instability: u_t = r u - (1 + lap)^2 u + g u^2 - u^3, whose unstable band
-    sits at wavenumber 1 (wavelength 2 pi = WAVELENGTH screen px). With g = G
-    the quadratic term makes hexagonal spots (u maxima, drawn as INK) win over
-    stripes. It is solved on a 540 x 960 periodic grid (CELL = 2 px) on the GPU
-    by a semi-implicit pseudo-spectral step: the linear operator
-    -(1 - k^2)^2 implicitly, r(x) u + g u^2 - u^3 + FORCING * xi(x) explicitly,
-    dt = DT (~1100 FFT steps in all, about a second).
+    The room fills the frame: two half-ellipses (semi-axes SEMI_A, SEMI_B)
+    with flat sides at y = +-HALF_H, joined by vertical outer walls at
+    x = +-SEMI_A, plus two two-sided partitions at x = +-FOCUS =
+    +-sqrt(a^2 - b^2) from one dome's focus to the other's. A chord of an
+    ellipse that crosses the major axis between the foci reflects into another
+    such chord (its caustic is a confocal hyperbola); one that crosses outside
+    them stays outside (a confocal ellipse). Reflection in the flat side
+    preserves this, so the domes return light from the hall (|x| < FOCUS) to
+    the hall and light from the wings (FOCUS < |x| < SEMI_A) to the wings, from
+    any point of either: three lights wander the hall and never light the
+    wings, two wander the wings and never light the hall (`leaks` counts
+    forbidden samples at a few times; 0).
 
-    The animal is a signed-distance shape: a flank (an ellipse off the top of
-    the frame) smoothly united with a tail, a tube of radius tapering from
-    TAIL_R[0] to TAIL_R[1] px along a spline through TAIL. Outside it r = R_OUT
-    (stable, so the field dies off: an effective Dirichlet edge); inside,
-    r = R_IN. Where the tail is narrower than about one wavelength only modes
-    along it fit, so the spots become bands across it: Murray's theorem. The
-    flank's r region runs BODY_MARGIN px past its drawn edge, so the flank shows
-    no edge effects and its silhouette simply crops the spots.
+    Each light follows a Lissajous path inside its region (`position`). A frame is a pure function of t:
+    every lit light sends RAYS rays at fixed angles (one random phase per light
+    from settings.rng, so the hair-fine texture slides with the lamp instead of
+    flickering) from where it is now; all rays are traced together on the GPU
+    in float64 (`trace`: quadratic for the domes, linear for the walls) to
+    `reach` px of path -- growing at SPEED for a newly lit light, so its first
+    rays visibly spread out with comet heads, then REACH. Every ray is sampled
+    every STEP px, weighted exp(-path / FADE_LEN) and bincounted per light into
+    a density image; the lights' colours are tone-mapped together as
+    1 - exp(-EXPOSURE * density^GAMMA), glowed, and the mirrors and foci laid
+    on top.
 
-    Time: the flank starts as static (NOISE0 * white noise) and condenses into
-    spots in the first second. The tail is held stable (r = R_OUT) until a
-    switch-on front passes down it along arc length, from sim time FRONT_T[0]
-    at the root to FRONT_T[1] at the tip, seeded by the fixed whisper xi; the
-    rings therefore form one after another down the tail. Video time maps to
-    sim time by sim_time (steady, easing to a stop at SIM_END), then a rest and
-    a FADE. Every frame steps the field from the previous frame's sim time to
-    its own with a fixed dt (constant cost, render_frames(parallel=False)), so
-    RP_FPS previews show the same motion.
+    A loop (t = frame / FRAME_COUNT): from 10.5 s the lights go out one by one, last lit first (each light's
+    `off`): the lamp and its flame vanish and a dark front runs out along its
+    rays at OFF_SPEED (`gone`), chasing the last light round the mirrors,
+    and amber's last light fades as the clip wraps to frame 0, where amber is
+    lit again from nothing. Lights are invisible while off, so their paths
+    need no whole cycles.
 
-    Drawing: u is normalised by min(max |u|, 3 std) over the flank (so the
-    opening static is visible), upsampled bilinearly to 1080 x 1920 and
-    thresholded smoothly into ink over a pelt shaded with a Lambert light on
-    the shape's normals (sphere-like flank, cylinder-like tail), over a dark
-    vignetted background with a faint rim glow and a fixed dither.
-
-    Sound (`soundtrack`): u is recorded along the tail centreline every other
-    step; each local maximum of the final profile is a ring (or a spot on the
-    centreline), sounding when it first reaches 60 % of its final height.
-    The posted video and soundtrack use the default --seed 0 (audio seed 0).
+    Render: ~0.1 s a frame on an RTX 5060 (sequential, GPU).
+    The posted render uses --seed 0 (the default); soundtrack: see SOUNDS.
     """
     settings = settings or ImageProcessingSettings(1)
-    rng = settings.rng
-    device = select_device()
+    phases = [settings.rng.uniform(0, 2 * np.pi / RAYS) for _ in LIGHTS]
 
-    gh, gw = HEIGHT // CELL, WIDTH // CELL
-    sdf, nx, ny, s_tail, w_tail, length = anatomy(device, CELL)
-    inside = torch.sigmoid(-(sdf - BODY_MARGIN * (1 - w_tail)) / 6.0)
-    noise0 = torch.tensor(
-        rng.standard_normal((gh, gw)), device=device, dtype=torch.float32
-    )
-    whisper = torch.tensor(
-        rng.standard_normal((gh, gw)), device=device, dtype=torch.float32
-    )
-    u = NOISE0 * noise0 * inside
-
-    h = 2 * np.pi * CELL / WAVELENGTH  # SH units per grid cell
-    ky = torch.fft.fftfreq(gh, d=h / (2 * np.pi), device=device)
-    kx = torch.fft.rfftfreq(gw, d=h / (2 * np.pi), device=device)
-    k2 = ky[:, None] ** 2 + kx[None, :] ** 2
-    implicit = 1.0 / (1.0 + DT * (1.0 - k2) ** 2)
-
-    # Listening line: the tail centreline on the grid.
-    points, arc, radius = centreline()
-    pi_ = torch.tensor(
-        np.clip(points[:, 1] / CELL, 0, gh - 1).astype(int), device=device
-    )
-    pj_ = torch.tensor(
-        np.clip(points[:, 0] / CELL, 0, gw - 1).astype(int), device=device
-    )
-    history = []  # (sim time, u along the centreline)
-
-    state = {"step": 0}
-
-    def advance(frame):
-        nonlocal u
-        t = frame / FPS
-        target = int(round(sim_time(t) / DT))
-        while state["step"] < target:
-            tau = state["step"] * DT
-            act = torch.sigmoid((front_s(tau, length) - s_tail) / FRONT_SOFT)
-            act = w_tail * act + (1 - w_tail)
-            r = R_OUT + (R_IN - R_OUT) * inside * act
-            nonlinear = r * u + G * u * u - u * u * u + FORCING * whisper
-            u = torch.fft.irfft2(
-                (torch.fft.rfft2(u) + DT * torch.fft.rfft2(nonlinear)) * implicit,
-                s=(gh, gw),
-            )
-            state["step"] += 1
-            if state["step"] % 2 == 0:
-                history.append((state["step"] * DT, u[pi_, pj_]))
-        return t
-
-    # --- picture --------------------------------------------------------------
-    up = dict(size=(HEIGHT, WIDTH), mode="bilinear", align_corners=False)
-    geo = F.interpolate(torch.stack([sdf, nx, ny])[None], **up)[0]
-    big_sdf, bnx, bny = geo[0], geo[1], geo[2]
-    nz = (1 - bnx**2 - bny**2).clamp(0, 1).sqrt()
-    light = LIGHT / np.linalg.norm(LIGHT)
-    lambert = (bnx * light[0] + bny * light[1] + nz * light[2]).clamp(0, 1)
-    shade = (0.18 + 0.82 * lambert) * (0.55 + 0.45 * nz)
-    alpha = (0.5 - big_sdf / 1.5).clamp(0, 1)
-    pelt = torch.tensor(palette_lut(PELT, 512), device=device)
-    pelt_img = pelt[(shade.clamp(0, 1) * 511).long()]
-    ink = torch.tensor(palette_lut([INK, INK], 2)[0], device=device)
-    bg = torch.tensor(palette_lut([BACKGROUND, BACKGROUND], 2)[0], device=device)
-    vy, vx = torch.meshgrid(
-        torch.linspace(-1, 1, HEIGHT, device=device),
-        torch.linspace(-1, 1, WIDTH, device=device),
-        indexing="ij",
-    )
-    vignette = 1.0 - 0.4 * (0.5 * vx**2 + 0.5 * vy**2).clamp(0, 1)
-    dither = torch.tensor(
-        rng.uniform(-0.5, 0.5, (HEIGHT, WIDTH, 1)) / 255.0,
-        device=device,
-        dtype=torch.float32,
-    )  # breaks the banding of the dark gradient
-    body_mask = (inside * (1 - w_tail)) > 0.5
-
-    def render(frame):
-        t = advance(frame)
-        body = u[body_mask]
-        level = torch.minimum(body.abs().amax(), 3.0 * body.std()).clamp(min=1e-3)
-        field = F.interpolate((u / level)[None, None], **up)[0, 0]
-        spot = smooth(0.15, 0.5, field)
-        skin = (
-            pelt_img * (1 - 0.35 * spot[..., None])
-            + spot[..., None] * (ink * (0.7 + 0.3 * shade[..., None]) - pelt_img) * 0.95
+    if not settings.audio_only:
+        device = select_device()
+        to = dict(device=device, dtype=torch.float32)
+        f64 = dict(device=device, dtype=torch.float64)
+        count = len(LIGHTS)
+        base_angles = [p + 2 * np.pi * torch.arange(RAYS, **f64) / RAYS for p in phases]
+        colours = torch.tensor(
+            [
+                [g * c for c in light["colour"]]
+                for light, g in zip(LIGHTS, (light["gain"] for light in LIGHTS))
+            ],
+            **to,
         )
-        rim = wide_blur(alpha[..., None].expand(-1, -1, 3).contiguous(), 30.0, 4)
-        image = bg * vignette[..., None] + 0.05 * rim * pelt[300]
-        image = image + alpha[..., None] * (skin - image)
-        image = image * float(smoothstep((DURATION - t) / FADE)) + dither
-        return (image.clamp(0, 1) * 255).round()
+        area = (4 * SEMI_A * HALF_H) + np.pi * SEMI_A * SEMI_B  # px^2
+        scale = STEP * area / (RAYS * FADE_LEN)
+        soft = gaussian_kernel(SOFT, device)
+        wall = torch.tensor(walls(), **to)[..., None]
+        wall_rgb = torch.tensor(WALL_COLOUR, **to)
+        background = torch.tensor(BACKGROUND, **to)
+        yy, xx = torch.meshgrid(
+            torch.arange(HEIGHT, **to), torch.arange(WIDTH, **to), indexing="ij"
+        )
+        pixels = HEIGHT * WIDTH
 
-    if settings.audio_only:
-        for frame in range(FRAME_COUNT):
-            advance(frame)
-    else:
-        render_frames(settings, render, FRAME_COUNT, parallel=False, rgb=True, hook=HOOK, hook_y=HOOK_Y, hook_colour=HOOK_COLOUR)
+    def light_field(seconds: float, check: bool = False):
+        """Per-light density and spark images (count, H*W) at `seconds`."""
+        lit = [
+            i
+            for i, light in enumerate(LIGHTS)
+            if seconds >= light["lit"] and gone(light, seconds) < REACH
+        ]
+        density = torch.zeros(count * pixels, **to)
+        sparks = torch.zeros(count * pixels, **to)
+        leaks = 0
+        if not lit:
+            return density.view(count, -1), sparks.view(count, -1), leaks
+        src = torch.cat(
+            [
+                torch.tensor(position(LIGHTS[i], seconds), **f64).expand(RAYS, 2)
+                for i in lit
+            ]
+        )
+        angles = torch.cat([base_angles[i] for i in lit])
+        caps = torch.cat(
+            [torch.full((RAYS,), reach(LIGHTS[i], seconds), **f64) for i in lit]
+        )
+        owner = torch.cat(
+            [torch.full((RAYS,), i, device=device, dtype=torch.long) for i in lit]
+        )
+        dark = torch.cat(
+            [torch.full((RAYS,), gone(LIGHTS[i], seconds), **to) for i in lit]
+        )
+        spreading = caps < REACH
+        starts, points, dirs, ends = trace(src, angles, caps, MAX_BOUNCES)
+        starts = torch.where(torch.isinf(starts), torch.full_like(starts, 1e30), starts)
+        starts, points, dirs = starts.float(), points.float(), dirs.float()
+        ends, caps = ends.float(), caps.float()
+        offset = (owner * pixels)[:, None]
+        n_rays = starts.shape[0]
+        samples = int(float(ends.max()) / STEP) + 1
+        trail = SPARK_TRAIL * STEP
+        for j0 in range(0, samples, CHUNK):
+            j = torch.arange(j0, min(samples, j0 + CHUNK), **to)
+            query = (j * STEP)[None, :].expand(n_rays, -1).contiguous()
+            k = (torch.searchsorted(starts, query, right=True) - 1).clamp_min(0)
+            s0 = starts.gather(1, k)
+            x = points[..., 0].gather(1, k) + (query - s0) * dirs[..., 0].gather(1, k)
+            y = points[..., 1].gather(1, k) + (query - s0) * dirs[..., 1].gather(1, k)
+            live = (query <= ends[:, None]) & (query >= dark[:, None])
+            if check:
+                home_hall = torch.tensor(
+                    [LIGHTS[i]["home"] == "hall" for i in lit], device=device
+                ).repeat_interleave(RAYS)[:, None]
+                bad = torch.where(home_hall, in_wing(x, y), in_hall(x, y)) & live
+                leaks += int(bad.sum())
+            px = torch.round(CENTRE[0] + x).clamp(0, WIDTH - 1).long()
+            py = torch.round(CENTRE[1] - y).clamp(0, HEIGHT - 1).long()
+            index = (py * WIDTH + px + offset).reshape(-1)
+            weight = torch.exp(-query / FADE_LEN) * live
+            density.index_add_(0, index, weight.reshape(-1))
+            if bool(spreading.any()):
+                behind = caps[:, None] - query
+                head = (behind >= 0) & (behind < trail) & live & spreading[:, None]
+                w = (0.15 + 0.85 * (1 - behind / trail)) * head
+                sparks.index_add_(0, index, w.reshape(-1))
+        return density.view(count, -1), sparks.view(count, -1), leaks
 
-    rings, body_time, tip_time = listen(history, points, arc, radius, length)
-    style = settings.audio_tag if settings.audio_tag in STYLES else STYLE
-    track = soundtrack(rings, body_time, tip_time, style, settings.audio_rng)
+    def render(frame: int) -> torch.Tensor:
+        seconds = frame / FRAME_COUNT * DURATION  # a loop: t = DURATION is frame 0
+        density, sparks, _ = light_field(seconds)
+        linear = (density.T * scale) @ colours
+        spark_rgb = sparks.T @ colours
+        linear = blur(linear.view(HEIGHT, WIDTH, 3), soft)
+        linear = linear + SPARK_GAIN * 40 * blur(spark_rgb.view(HEIGHT, WIDTH, 3), soft)
+        for i, light in enumerate(LIGHTS):
+            if seconds < light["lit"]:
+                continue
+            x, y = position(light, seconds)
+            r2 = (xx - CENTRE[0] - x) ** 2 + (yy - CENTRE[1] + y) ** 2
+            flame = torch.exp(-r2 / (2 * FLAME_SIGMA**2))[..., None]
+            on = float(smoothstep((seconds - light["lit"]) / 0.3))
+            on *= 1 - float(smoothstep((seconds - light["off"]) / 0.25))
+            if on <= 0:
+                continue
+            flicker = 1 + 0.12 * np.sin(11.3 * seconds + 2 * i) * np.sin(3.7 * seconds)
+            linear = linear + 6.0 * on * flicker * flame * colours[i] / light["gain"]
+        glow = sum(g * wide_blur(linear, sigma, f) for sigma, f, g in GLOWS)
+        light = 1 - torch.exp(-EXPOSURE * (linear.clamp_min(0) ** GAMMA + glow))
+        image = background + (1 - background) * light
+        image = image * (1 - WALL_ALPHA * wall) + WALL_ALPHA * wall * wall_rgb
+        return image.clamp(0, 1) * 255.0
+
+    if not settings.audio_only:
+        for seconds in (2.0, 9.0, DURATION):
+            logger.info(
+                f"Leak check at {seconds:.0f} s: {light_field(seconds, True)[2]}"
+            )
+    render_frames(
+        settings,
+        render,
+        FRAME_COUNT,
+        parallel=False,
+        rgb=True,
+        hook=HOOK,
+        hook_y=HOOK_Y,
+        hook_colour=HOOK_COLOUR,
+    )
+    tag = settings.audio_tag
+    track = soundtrack(tag if tag in SOUNDS else SOUND, settings.audio_rng)
     settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
-
-
-def smooth(lo, hi, x):
-    x = ((x - lo) / (hi - lo)).clamp(0, 1)
-    return x * x * (3 - 2 * x)
-
-
-def video_time(tau):
-    grid = np.linspace(0, DURATION, 6001)
-    return np.interp(tau, sim_time(grid), grid)
-
-
-def listen(history, points, arc, radius, length):
-    """Rings along the tail: (time, x, y, width) of each, from the centreline history."""
-    taus = np.array([h[0] for h in history])
-    line = torch.stack([h[1] for h in history]).cpu().numpy()  # (steps, M)
-    final = line[-1]
-    peaks = [
-        i
-        for i in range(2, len(final) - 2)
-        if final[i] > 0.2 and final[i] == final[i - 2 : i + 3].max()
-    ]
-    rings = []
-    for i in peaks:
-        above = np.nonzero(line[:, i] > 0.6 * final[i])[0]
-        if len(above):
-            rings.append((float(video_time(taus[above[0]])), *points[i], 2 * radius[i]))
-    logger.info(
-        f"{len(rings)} rings along the tail, forming from "
-        f"{min([r[0] for r in rings], default=0):.1f} to {max([r[0] for r in rings], default=0):.1f} s"
-    )
-    body_time = float(video_time(18.0))
-    tip_time = max([r[0] for r in rings], default=12.0)
-    return rings, body_time, tip_time
 
 
 if __name__ == "__main__":

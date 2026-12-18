@@ -46,26 +46,36 @@ within a set of pitches.
 ### What the account's numbers say
 
 Before pitching, run `uv run python -m tools.reel_stats --last 30` (add `--category <name>` for
-the slot's category) and let it inform the pitch. As of Nov 2026 (286 followers, ~1 new
-follower a day):
+the slot's category) and let it inform the pitch. As of 2026-12-09 (1,075 followers, up from
+286 on Nov 18; +790 follows in the last 28 days, most of them from the Nov 21-24 specials):
 
-- **Reach is all-or-nothing.** A Reel either breaks out to 1,000–2,400 accounts or stays at
-  ~120–450 (about a third break out). Breakouts get roughly 10× the **shares and saves**, so
-  design for those. A viewer shares something they want to show someone ("look, the circle
-  becomes a wing"). They save something they learned and want to keep.
-- **Viewers leave halfway.** Average watch time is 4–10 s of 15 s; breakouts sit at 7–10 s.
-  The idea must be visible in the **first second**, and the payoff (the surprise, the
-  reveal) must arrive by **~5 s**. Spend the rest of the video developing it and showing it
-  again. Don't save it for the end.
-- **Titles that broke out are claims or familiar names:** *You Can't Comb a Hairy Ball*,
-  *Exactly One Half*, *Prime Spirals*, *Harmony, Drawn*. Titles that stayed small more often
-  name something a general viewer doesn't know (*Buffon's Needles*, *Two Mirrors*). Prefer a
-  surprising claim, a question, or a name people recognise.
-- **Viewers don't reach the profile.** About 0.5% of reached accounts open the profile, but
-  ~40% of those follow. The profile works; the Reel has to send people there. `post_reel`
-  adds a "Tomorrow: <next title>" line to every caption for this. Don't write one yourself.
-- **Category doesn't predict reach yet** (2–3 Reels per category is noise), so don't
-  avoid a category. Judge the concept.
+- **Reach is all-or-nothing, and the ceiling has risen.** 21 of 38 settled Reels broke out
+  (median reach 2,400 vs 350 for the rest). Since the Nov 21-24 specials, regular 15 s Reels
+  can go far: *The Road to Chaos* 25k, *The 9% That Never Goes Away* 26.5k, *The Room You
+  Can't Light* 5.5k. Breakouts get ~6x the shares and saves (median 6 and 13 vs 0 and 2),
+  so design for those. A viewer shares something they want to show someone ("look, the
+  overshoot never shrinks"). They save something they learned and want to keep: puzzles with
+  a clean answer (*A Graph That Untangles Itself* 42 saves, *The Room You Can't Light* 48).
+- **The biggest hits were real computer results, with real numbers.** *The Proof Is 17
+  Million Lines Long* (78k reach, 940 shares, 1,100 saves), *The Riemann Hypothesis in One
+  Picture* (37k) and *193,000 Theorems a Computer Has Checked* (21k) are why the schedule has
+  computing slots from 2027-01-10. But the AI framing alone does nothing: *Can AI Break
+  Quantum-Proof Encryption?* reached 213. What worked was a true, checkable, big result shown
+  as a picture, with exact figures on screen. Verify every number.
+- **Watch time follows the payoff.** Most Reels hold 6-10 s of 15 s; breakouts sit near 10 s
+  and the big ones near the full length (*The 9%* 14.9 s of 15). The idea must be visible in
+  the **first second** and the payoff must land by **~5 s**; spend the rest developing it and
+  showing it again. Don't save it for the end.
+- **Titles that broke out are claims, often with a number, or familiar names:** *The 9% That
+  Never Goes Away*, *The Proof Is 17 Million Lines Long*, *Any Four Sides Tile the Floor*,
+  *You Can't Comb a Hairy Ball*. Titles that stayed small more often name something a general
+  viewer doesn't know or describe a process (*Two Mirrors*, *Chaos From a Single Cell*, *Why
+  DNA Coils*). Prefer a surprising claim, a question, or a name people recognise.
+- **The profile converts once people reach it.** 1,500 profile views in 28 days gave 790
+  follows. The Reel has to send people there, but captions never name the next Reel
+  (no "Tomorrow: ..." line): the schedule changes too often for it to stay true.
+- **Category still doesn't predict reach** (the same category swings from 200 to 25k), so
+  don't avoid a category. Judge the concept.
 
 These are observations from a small sample, not laws. Re-check them against `reel_stats` as
 data accumulates, and update this section when they stop holding.
@@ -139,8 +149,8 @@ When implementing the selected concept, follow the repository's strict architect
     the subject in plain searchable words ("fractal", "prime numbers", "a quantum particle in a
     box", "air flowing past a wing"), not just a poetic title. Use the main keyword two or three
     times in the caption, naturally, and keep it consistent with what the video shows.
-  - **No "follow" or "tomorrow" line in the docstring.** `post_reel` adds one, naming the next
-    scheduled Reel, at post time.
+  - **No "follow", "tomorrow" or "next" line.** Captions never announce the next Reel, since
+    the schedule changes all the time; `post_reel` posts the docstring as is.
 - Code skeletons are in [Templates](#6-templates).
 
 ### 3. Video Spec

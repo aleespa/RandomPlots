@@ -1,363 +1,442 @@
 """
-A Triangle Folds Into a Square
+Euclid's Orchard
 
-An equilateral triangle, cut into four pieces and joined at three hinges, swings shut
-into a perfect square, then back. Nothing is stretched or trimmed: the same four pieces
-cover exactly the same area both ways.
+Stand in an orchard where a tree grows at every whole-number point (a, b),
+and look around. Most trees are hidden behind others: the tree at (2, 4)
+stands exactly behind the one at (1, 2). You see a tree only when a and b
+share no common factor. Here the light of your gaze spreads out tree by tree:
+gold trees are in sight, and the hidden ones are coloured by the smallest
+prime they share: 2 teal, 3 blue, 5 violet, 7 or more rose.
 
-This is Henry Dudeney's hinged dissection, a puzzle he published in 1902. A deeper
-theorem (Wallace, Bolyai and Gerwien) says any two polygons with the same area can be
-cut into finitely many pieces that rearrange from one into the other. Dudeney found the
-triangle-to-square case with only four pieces, and on a chain, so they fold like a
-bracelet. Behind it, the triangle tiling of the floor turns into a square tiling made
-of the same four cuts.
+How much of the orchard can you see? Count further and further out, and the
+answer settles on 60.79…%, which is 6/π². The same number is the chance that
+two random whole numbers have no common factor, and nobody drew a circle to
+get it: π comes out of the primes, through 1 + 1/4 + 1/9 + 1/16 + … = π²/6.
 
-Each hinge strikes a vibraphone bar as it lets go and again as its piece clicks into
-place, rising as the square closes and falling as the triangle returns, over a soft
-chord that changes with the shape.
+Listen: a music-box bell rings as each new line of hidden trees appears, and
+another as each digit of 6/π² locks into place.
 
-Made with Python, NumPy & OpenCV. Sound synthesized in NumPy.
-#hingeddissection #geometry #mathart #generativeart #randomplots
+Made with Python & PyTorch. Sound synthesized in NumPy.
+#euclidsorchard #numbertheory #mathart #generativeart #randomplots
 """
 
 import gc
 
 import cv2
 import numpy as np
-from loguru import logger
+import torch
+import torch.nn.functional as F
 
 from common import audio
+from common.gpu import blur, gaussian_kernel, select_device, wide_blur
 from common.image_processing import ImageProcessingSettings
 from common.music import STYLES, Scale
 from common.video import (
     FPS,
     HEIGHT,
     WIDTH,
-    blit_mask,
     frame_count,
-    hex_to_bgr,
     latex_mask,
     render_frames,
+    smoothstep,
 )
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = 'A triangle that folds into a square'
-HOOK_Y = 230
+HOOK = 'Stand in an orchard. How many trees can you see?'
+HOOK_Y = 240
 HOOK_COLOUR = "#f4f0e7"
 
-DURATION = 15.0  # s, one loop: triangle -> square -> triangle
+DURATION = 15.0  # seconds, one-shot
 FRAME_COUNT = frame_count(DURATION)
+GROW_END = 12.2  # s: the gaze stops spreading here, then the picture rests
+R_START, R_END = 1.45, 100.0  # radius of the lit disc, in trees
+SCREEN_START, SCREEN_END = 250.0, 1250.0  # the same radius on screen, px
+M = 340  # the table of trees covers |a|, |b| <= M
+SS = 2  # supersampling
+FADE = 0.4  # s of fade to black at the end
 
-# --- The dissection (unit triangle of side 2, y up) -------------------------------
-R3 = np.sqrt(3.0)
-SIDE = 3**0.25  # the square's side: same area as the triangle, √3
-A, B, C = np.array([0.0, 0.0]), np.array([2.0, 0.0]), np.array([1.0, R3])
-E, D = (A + C) / 2, (B + C) / 2  # midpoints: two of the hinges
-F = np.array([1.5 - np.sqrt(SIDE**2 - 0.75), 0.0])  # |DF| = SIDE
-G = F + np.array([1.0, 0.0])  # the third hinge, on the base
-U = (F - D) / SIDE
-P = D + np.dot(E - D, U) * U  # feet of the perpendiculars dropped onto DF
-Q = D + np.dot(G - D, U) * U
-PIECES = [
-    np.array([A, F, P, E]),  # swings about E
-    np.array([E, P, Q, D, C]),  # holds still
-    np.array([F, G, Q, P]),  # swings about G, carried by the next
-    np.array([G, B, D, Q]),  # swings about D
-]
-SQUARE_TILT = -(np.arctan2(U[1], U[0]) % (np.pi / 2))  # turn that lays the square flat
+BACKGROUND = "#06080f"
+GOLD = "#ffc45a"  # trees in sight
+SHARED = {2: "#1f9a93", 3: "#2f6fc0", 5: "#7652c4", 7: "#b8508f"}  # hidden: by prime
+UNLIT = "#232a3d"
+HIDDEN_LEVEL = 0.85  # brightness of the hidden trees
+TEXT = "#efe9dc"
 
-# --- Timing (s) -------------------------------------------------------------------
-FOLD_START, UNFOLD_START = 0.3, 7.8
-SWING = 4.8  # each hinge's half turn
-STAGGER = 0.6  # hinge after hinge
-ECHOES, ECHO_DT = 14, 0.022  # ghost outlines at earlier times
-
-# --- Look -------------------------------------------------------------------------
-SS = 2
-SCALE = 470.0  # px per unit at rest: the triangle is 940 px wide
-FIT = (520.0, 780.0)  # px: the open chain stays inside these half-extents (zooming out)
-ZOOM_WINDOW = 0.9  # s: smoothing of the zoom
-CENTRE = (WIDTH / 2, HEIGHT * 0.49)
-BACKGROUND = "#0c0d18"
-PIECE_COLOURS = ["#ff5e57", "#ffc23c", "#34d399", "#6c8cff"]
-HINGE = "#fff6e6"
-TEXT = "#c9c6d6"
-TILE_ALPHA = 0.42  # the background tilings
-BLOOM = 0.32
-
-# --- Sound ------------------------------------------------------------------------
-STYLE = "vibes"  # common.music.STYLES; an --audio-only tag naming one overrides it
-HINGE_DEGREES = (2, 4, 6)  # hinges E, D, G: the note each lets go on
-CLOSE_STEP = 3  # degrees higher when a piece lands in the square
-HINGE_PAN = (-0.45, 0.45, 0.1)
+# Bells: when the first hidden tree on each low line of sight goes dark.
+SPOKES = 40  # lines of sight (a, b) with 0 <= b <= a <= SPOKES
+GAP = 0.42  # s between bells, at least
+LAST_SPOKE = 10.6  # s
+MELODY = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 5, 6, 7, 8)  # scale degrees
 
 
-def ease(x):
-    x = np.clip(x, 0.0, 1.0)
-    return x * x * x * (x * (6 * x - 15) + 10)  # smootherstep
+def rgb(colour: str) -> np.ndarray:
+    return np.array([int(colour[i : i + 2], 16) for i in (1, 3, 5)], np.float32)
 
 
-def progress(seconds):
-    """Half-turn fraction of hinges E, D, G at a time in seconds (wrapped)."""
-    s = np.mod(seconds, DURATION)
-    out = []
-    for k in range(3):
-        fold = ease((s - FOLD_START - k * STAGGER) / SWING)
-        unfold = ease((s - UNFOLD_START - (2 - k) * STAGGER) / SWING)
-        out.append(fold - unfold)
+def front(sec):
+    """Radius of the lit disc in trees, and the pixels per tree, at time `sec`."""
+    tau = np.clip(np.asarray(sec, dtype=float) / GROW_END, 0.0, 1.0)
+    u = 1.0 - (1.0 - tau) ** 1.7  # ease-out in log-radius
+    radius = R_START * (R_END / R_START) ** u
+    screen = SCREEN_START + (SCREEN_END - SCREEN_START) * smoothstep(tau)
+    return radius, screen / radius
+
+
+def front_time(radius):
+    """Inverse of `front`: the second at which the lit disc reaches `radius`."""
+    u = np.log(np.asarray(radius) / R_START) / np.log(R_END / R_START)
+    tau = 1.0 - (1.0 - np.clip(u, 0.0, 1.0)) ** (1.0 / 1.7)
+    return tau * GROW_END
+
+
+def orchard():
+    """Every tree within M: coordinates, gcd and distance, as flat (2M+1)^2 arrays."""
+    a, b = np.meshgrid(np.arange(-M, M + 1), np.arange(-M, M + 1), indexing="ij")
+    g = np.gcd(a, b)
+    return a, b, g, np.hypot(a, b)
+
+
+def counts():
+    """Sorted distances of all trees but the viewer's, and running counts of visible ones."""
+    _, _, g, norm = orchard()
+    keep = (norm > 0) & (norm <= M)
+    order = np.argsort(norm[keep], kind="stable")
+    norms = norm[keep][order]
+    visible = np.cumsum(g[keep][order] == 1)
+    return norms, visible
+
+
+def in_sight(norms, visible, radius):
+    """Fraction of the trees within `radius` that are in sight."""
+    n = int(np.searchsorted(norms, radius, side="right"))
+    return visible[n - 1] / n if n else 1.0
+
+
+def smallest_prime(g):
+    """Smallest prime factor of each entry of g >= 2 (g itself for primes)."""
+    out = np.where(g >= 2, g, 0)
+    for p in range(2, int(np.sqrt(g.max())) + 1):
+        hit = (out == g) & (g % p == 0) & (g > p)
+        out[hit] = p
     return out
 
 
-def rotate(points, centre, angle):
-    c, s = np.cos(angle), np.sin(angle)
-    return (points - centre) @ np.array([[c, s], [-s, c]]) + centre
+class Renderer:
+    def __init__(self):
+        self.device = device = select_device()
+        a, b, g, norm = orchard()
+        prime = smallest_prime(g)
+        colour = np.zeros(a.shape + (3,), np.float32)
+        colour[g == 1] = rgb(GOLD)
+        for p, hexa in SHARED.items():
+            mask = (g >= 2) & ((prime == p) | ((p == 7) & (prime >= 7)))
+            colour[mask] = HIDDEN_LEVEL * rgb(hexa)
+        colour[g == 0] = 255.0  # the viewer
+        radius = np.where(g == 1, 0.25, 0.2).astype(np.float32)
+        radius[g == 0] = 0.3
+        tensor = lambda x: torch.tensor(x, device=device).reshape(-1, *x.shape[2:])
+        self.colour = tensor(colour)
+        self.radius = tensor(radius)
+        self.norm = tensor(norm.astype(np.float32))
+        self.visible = tensor((g == 1).astype(np.float32))
+        self.unlit = torch.tensor(rgb(UNLIT), device=device)
+        self.background = torch.tensor(rgb(BACKGROUND), device=device)
+        self.gold = torch.tensor(rgb(GOLD), device=device)
+        self.cool = torch.tensor(rgb(SHARED[2]), device=device)
+        self.white = torch.tensor(rgb(TEXT), device=device)
+
+        # Pixel centres of the supersampled frame, relative to the viewer.
+        ys = (torch.arange(HEIGHT * SS, device=device) + 0.5) / SS - HEIGHT / 2
+        xs = (torch.arange(WIDTH * SS, device=device) + 0.5) / SS - WIDTH / 2
+        self.y, self.x = torch.meshgrid(-ys, xs, indexing="ij")
+        self.rho = torch.hypot(self.x, self.y)[::SS, ::SS]
+        self.kernel = gaussian_kernel(2.5, device)
+
+        # Lines of sight: every visible tree (primitive vector), sorted by distance.
+        prim = (g == 1) & (norm <= 60)
+        order = np.argsort(norm[prim])
+        self.sight = np.stack([a[prim][order], b[prim][order]], 1).astype(np.float32)
+        self.sight_norm = norm[prim][order]
+
+        self.norms, self.cum = counts()
+        self.text_setup()
+
+        # Soft darkening behind the text bands, top and bottom.
+        yy = np.arange(HEIGHT, dtype=np.float32)
+        band = 0.8 * np.exp(-(((yy - 150) / 220) ** 2)) + 0.8 * np.exp(
+            -(((yy - 1735) / 230) ** 2)
+        )
+        band = torch.tensor(1 - np.clip(band, 0, 0.88), device=device)
+        self.band = band[:, None, None]
+
+    def text_setup(self):
+        def mask(tex, size):
+            return torch.tensor(latex_mask(tex, size), device=self.device)
+
+        self.label = mask(r"$\mathrm{trees\ in\ sight}$", 46)
+        self.glyphs = {c: mask(f"${c}$", 104) for c in "0123456789."}
+        self.glyphs["%"] = mask(r"$\%$", 104)
+        self.advance = max(self.glyphs[c].shape[1] for c in "0123456789") - 4
+        self.rule = mask(
+            r"$(a{,}\,b)\ \mathrm{is\ hidden\ when\ } a \mathrm{\ and\ } b"
+            r"\mathrm{\ share\ a\ factor}$",
+            40,
+        )
+        self.shared = mask(r"$\mathrm{shared\ factor}{:}$", 36)
+        self.keys = [
+            (mask(f"${k}$", 40), torch.tensor(1.25 * rgb(h), device=self.device))
+            for k, h in zip(("2", "3", "5", r"7{+}"), SHARED.values())
+        ]
+        self.formula = mask(r"$\frac{6}{\pi^2} = 60.79\ldots\%$", 88)
+        self.series = mask(
+            r"$1 + \frac{1}{4} + \frac{1}{9} + \frac{1}{16} + \cdots"
+            r" = \frac{\pi^2}{6}$",
+            50,
+        )
+
+    @staticmethod
+    def blit(image, mask, x, y, colour, alpha=1.0, centre=False):
+        """Composite a text mask onto the (H, W, 3) tensor at top-left (x, y)."""
+        h, w = mask.shape
+        if centre:
+            x -= w // 2
+        a = alpha * mask[..., None]
+        region = image[y : y + h, x : x + w]
+        region.mul_(1 - a).add_(a * colour)
+
+    def number(self, image, value, y):
+        """A percentage like 60.8%, centred, digits on a fixed advance."""
+        text = f"{100 * value:.1f}%"
+        widths = [
+            self.advance if c.isdigit() else self.glyphs[c].shape[1] for c in text
+        ]
+        x = WIDTH // 2 - sum(widths) // 2
+        base = y + self.glyphs["0"].shape[0]
+        for c, w in zip(text, widths):
+            mask = self.glyphs[c]
+            off = (w - mask.shape[1]) // 2 if c.isdigit() else 0
+            yy = base - mask.shape[0] + (6 if c == "%" else 0)
+            self.blit(image, mask, x + off, yy, self.gold)
+            x += w
+
+    def lines(self, radius, scale):
+        """Lines of sight and the shadow lines behind them, as two uint8 planes."""
+        strength = float(np.clip((scale - 18.0) / 50.0, 0.0, 1.0))
+        n = int(np.searchsorted(self.sight_norm, radius))
+        if strength < 0.03 or n == 0:
+            return None
+        cx, cy = WIDTH / 2, HEIGHT / 2
+        k = 16.0  # cv2 fixed point, 4 fractional bits
+        origin = (int(cx * k), int(cy * k))
+        flash = np.exp(-np.log(radius / self.sight_norm[:n]) / 0.18)
+        thick = 2 if scale > 70 else 1
+        sight = np.zeros((HEIGHT, WIDTH), np.uint8)
+        shadow = np.zeros((HEIGHT, WIDTH), np.uint8)
+        reach = min(radius, 2.5 * HEIGHT / scale)
+        for (a, b), nrm, f in zip(self.sight[:n], self.sight_norm[:n], flash):
+            p1 = (int((cx + a * scale) * k), int((cy - b * scale) * k))
+            value = int(255 * (0.35 + 0.65 * f))
+            cv2.line(sight, origin, p1, value, thick, cv2.LINE_AA, 4)
+            if 2 * nrm < radius:  # a hidden tree stands behind this one
+                x2 = cx + a / nrm * reach * scale
+                y2 = cy - b / nrm * reach * scale
+                p2 = (int(x2 * k), int(y2 * k))
+                cv2.line(shadow, p1, p2, 128, thick, cv2.LINE_AA, 4)
+        planes = torch.from_numpy(np.stack([sight, shadow])).to(self.device)
+        planes = planes.float() * (strength / 255.0)
+        gold = 0.42 * planes[0, ..., None] * self.gold
+        return gold + 0.3 * planes[1, ..., None] * self.cool
+
+    @torch.no_grad()
+    def frame(self, sec):
+        radius, scale = front(sec)
+        radius, scale = float(radius), float(scale)
+        x = self.x / scale
+        y = self.y / scale
+        a = torch.round(x).clamp(-M, M)
+        b = torch.round(y).clamp(-M, M)
+        d = torch.hypot(x - a, y - b) * scale  # px from the nearest tree's centre
+        idx = ((a + M) * (2 * M + 1) + (b + M)).long()
+        norm = self.norm[idx]
+        soft = 0.35 + 0.08 * radius
+        lit = ((radius - norm) / soft + 0.5).clamp(0, 1)
+        lit = lit * lit * (3 - 2 * lit)
+        vis = self.visible[idx]
+        age = torch.log(radius / norm.clamp(min=0.5)).clamp(min=0)
+        flash = vis * lit * torch.exp(-age / 0.16)
+        colour = self.unlit + lit[..., None] * (self.colour[idx] - self.unlit)
+        colour = colour * (1 + 1.4 * flash[..., None])
+        r = (0.11 + lit * (self.radius[idx] - 0.11)) * scale
+        cover = (r.clamp(min=1.0) - d + 0.5).clamp(0, 1)
+        shade = 1 - 0.35 * (d / r).clamp(max=1) ** 2
+        dots = (cover * shade)[..., None] * colour
+        dots = F.avg_pool2d(dots.permute(2, 0, 1)[None], SS)[0].permute(1, 2, 0)
+
+        bloom = float(np.clip(scale / 50.0, 0.3, 1.0))
+        glow = 0.9 * wide_blur(dots, 18.0, 6) + 0.6 * blur(dots, self.kernel)
+        image = self.background + dots + bloom * glow
+        ring = 0.16 * torch.exp(-(((self.rho - radius * scale) / 5.0) ** 2))
+        image = image + ring[..., None] * self.white
+        lines = self.lines(radius, scale)
+        if lines is not None:
+            image = image + lines
+        image = (image * self.band).clamp(0, 255)
+        self.text(image, sec, radius)
+        out = float(smoothstep((DURATION - sec) / FADE))
+        return image * out if out < 1 else image
+
+    def text(self, image, sec, radius):
+        white = self.white
+        label = float(smoothstep(sec / 0.4))
+        self.blit(image, self.label, WIDTH // 2, 70, white, label, True)
+        self.number(image, in_sight(self.norms, self.cum, radius), 128)
+        rule = float(smoothstep((sec - 2.0) / 0.6) * smoothstep((10.6 - sec) / 0.6))
+        if rule > 0:
+            self.blit(image, self.rule, WIDTH // 2, 1690, white, rule, True)
+            widths = [self.shared.shape[1] + 30]
+            widths += [m.shape[1] + 44 for m, _ in self.keys]
+            x = WIDTH // 2 - sum(widths) // 2
+            self.blit(image, self.shared, x, 1768, white, 0.8 * rule)
+            x += widths[0]
+            for (mask, colour), w in zip(self.keys, widths[1:]):
+                self.blit(image, mask, x, 1764, colour, rule)
+                x += w
+        end = float(smoothstep((sec - 11.4) / 0.8))
+        if end > 0:
+            self.blit(image, self.formula, WIDTH // 2, 1645, self.gold, end, True)
+            late = end * float(smoothstep((sec - 12.0) / 0.8))
+            self.blit(image, self.series, WIDTH // 2, 1790, white, late, True)
 
 
-def pose(e, d, g):
-    """The four pieces with hinges E, D, G turned by e, d, g half turns."""
-    p1 = rotate(PIECES[0], E, -np.pi * e)
-    p4 = rotate(PIECES[3], D, np.pi * d)
-    g4 = rotate(G, D, np.pi * d)
-    p3 = rotate(rotate(PIECES[2], D, np.pi * d), g4, np.pi * g)
-    return [p1, PIECES[1], p3, p4], [E, D, g4]
+# ------------------------------------------------------------------- the sound
+STYLE = "music_box"  # the default soundtrack: a key of TAGS
+# --audio-only tags: lead style and the bed under it.
+TAGS = {
+    "music_box": ("music_box", "pad"),
+    "kalimba": ("kalimba", "pad"),
+    "music_box_choir": ("music_box", "choir"),
+}
+BED = ((0, 0.0, 4.6), (5, 4.2, 8.4), (3, 8.0, 11.6), (0, 11.4, DURATION))  # chords
 
 
-def area_centroid(polys):
-    total, moment = 0.0, np.zeros(2)
-    for p in polys:
-        x, y = p[:, 0], p[:, 1]
-        x1, y1 = np.roll(x, -1), np.roll(y, -1)
-        cross = x * y1 - x1 * y
-        a = cross.sum() / 2
-        total += a
-        moment += np.array([((x + x1) * cross).sum(), ((y + y1) * cross).sum()]) / 6
-    return moment / total
-
-
-def tilings():
-    """The triangle tiling and the square tiling, each cell cut into the four pieces."""
-    triangle_cells, square_cells = [], []
-    square, _ = pose(1, 1, 1)
-    across, up = -U * SIDE, np.array([-U[1], U[0]]) * SIDE
-    for i in range(-7, 8):
-        for j in range(-7, 8):
-            o = i * np.array([2.0, 0.0]) + j * np.array([1.0, R3])
-            triangle_cells += [p + o for p in PIECES]
-            triangle_cells += [rotate(p, D, np.pi) + o for p in PIECES]
-            square_cells += [p + i * across + j * up for p in square]
-    return triangle_cells, square_cells
-
-
-def soundtrack(style_name, rng):
+def spoke_events():
     """
-    Events from the same hinge schedule as the picture: every hinge strikes a soft
-    note when it starts to swing, a softer one (panned opposite) as it passes the
-    half turn, and a louder one when its piece lands (the end of its smootherstep). Folding, hinges E, D, G let go on degrees 2, 4, 6 and land
-    CLOSE_STEP higher, an ascending figure into the square; unfolding (G, D, E)
-    reverses it. When the last piece lands (square closed, triangle closed) a bass
-    note sounds two octaves down. Underneath, a pad holds the home triad while the
-    figure is a triangle and the IV triad while it is a square, crossfading during
-    the swings. All onsets are loop-periodic and every effect circular.
+    (second, height, pan) for lines of sight (a, b), 0 <= b <= a <= SPOKES, gcd 1:
+    the moment the lit disc reaches the first hidden tree on the line, 2(a, b).
+    Lowest lines (smallest a + b) first, keeping only events at least GAP s
+    from one already kept, so the bells stay sparse as the lines multiply.
     """
-    style = STYLES[style_name]
+    candidates = []
+    for a in range(1, SPOKES + 1):
+        for b in range(0, a + 1):
+            if np.gcd(a, b) == 1:
+                when = float(front_time(2 * np.hypot(a, b)))
+                angle = np.arctan2(b, a) / (np.pi / 4)  # 0 (axis) .. 1 (diagonal)
+                if when < LAST_SPOKE:
+                    candidates.append((a + b, when, 0.6 * (2 * angle - 1)))
+    events = []
+    for height, when, pan in sorted(candidates):
+        if all(abs(when - other) >= GAP for other, _, _ in events):
+            events.append((when, height, pan))
+    return sorted(events)
+
+
+def digit_locks():
+    """Seconds at which each leading digit of the counter (6, 60, 60.8) stops changing."""
+    norms, cum = counts()
+    secs = np.linspace(0.0, GROW_END, 4000)
+    shown = [f"{100 * in_sight(norms, cum, float(front(s)[0])):.1f}" for s in secs]
+    final = shown[-1]
+    locks = []
+    for n in (1, 2, 4):  # "6", "60", "60.8"
+        wrong = [i for i, text in enumerate(shown) if text[:n] != final[:n]]
+        locks.append(float(secs[wrong[-1] + 1]) if wrong else 0.0)
+    return locks
+
+
+def soundtrack(rng, tag=STYLE):
+    """
+    Ambient: a soft bed (pad or choir) holding I, vi, IV, I, with sparse struck
+    accents from the maths. A bell (or kalimba) rings as each low line of sight
+    gets its first hidden tree (the moment the lit disc reaches 2(a, b), from
+    front_time), climbing the scale in order and panned by the line's angle;
+    taller lines (larger a + b) are softer. Each time a leading digit of the
+    counter locks for good (6, 60, 60.8, from the exact running fraction), a
+    fifth is struck an octave up, and the home chord rings as 6/pi^2 appears.
+    """
+    lead, bed = TAGS.get(tag, TAGS[STYLE])
+    style = STYLES[lead]
     scale = Scale(int(rng.choice(style.roots)), style.mode)
+    hz = lambda note: float(audio.midi_to_hz(note))
     track = audio.silence(DURATION)
-    notes = 0
-    for k in range(3):
-        base = HINGE_DEGREES[k]
-        fold = FOLD_START + k * STAGGER
-        unfold = UNFOLD_START + (2 - k) * STAGGER
-        for start, let_go, land in (
-            (fold, base, base + CLOSE_STEP),
-            (unfold, base + CLOSE_STEP, base),
-        ):
-            soft = style.voice(scale.hz(let_go), 0.28)
-            half = style.voice(scale.hz((let_go + land + 1) // 2), 0.2)
-            loud = style.voice(scale.hz(land), 0.5 + 0.08 * k)
-            audio.add(track, audio.pan(soft, HINGE_PAN[k]), start)
-            audio.add(track, audio.pan(half, -HINGE_PAN[k]), start + SWING / 2)
-            audio.add(track, audio.pan(loud, HINGE_PAN[k]), start + SWING)
-            notes += 3
-    square_closed = FOLD_START + 2 * STAGGER + SWING
-    triangle_closed = UNFOLD_START + 2 * STAGGER + SWING
-    for when, degree in ((square_closed, 3), (triangle_closed, 0)):
-        bass = style.bass(scale.hz(degree, octave=-2), 0.55)
-        audio.add(track, audio.pan(bass, 0.0), when)
-    for degree, start, held in (
-        # each chord swells in mid-swing and is held to the middle of the next swing
-        (3, FOLD_START + SWING / 2, UNFOLD_START - FOLD_START),
-        (0, UNFOLD_START + SWING / 2, DURATION - UNFOLD_START + FOLD_START),
-    ):
-        for midi in scale.chord(degree, 3, octave=-1):
-            bed = audio.pad(float(audio.midi_to_hz(midi)), held, 0.13, 2.0, 2.5, 0.3)
-            audio.add(track, bed, start)
-    logger.info(f"Soundtrack: {style_name}, root {scale.root}, {notes} hinge notes")
-    return audio.master(style.room(track, rng))
+    kw = dict(circular=False)
+
+    def ring(degree, octave, velocity, when, pan=0.0, length=3.5):
+        note = style.voice(scale.hz(degree, octave), velocity, length)
+        audio.add(track, audio.pan(note, pan), when, **kw)
+
+    # The very first sight: the viewer opens their eyes on eight trees.
+    ring(0, -1, 0.34, 0.05, 0.0, 4.0)
+    for k, (when, height, pan) in enumerate(spoke_events()):
+        degree = MELODY[k % len(MELODY)]
+        ring(degree, -1, 0.36 - 0.12 * min(height, 60) / 60, when, pan)
+    for k, when in enumerate(digit_locks()):
+        ring(4 + k, 0, 0.3, when, -0.3 + 0.3 * k)
+        ring(k, 1, 0.22, when + 0.12, 0.3 - 0.3 * k)
+    home = 11.6
+    for degree, octave, pan in ((0, 0, -0.2), (2, 0, 0.2), (4, 0, 0.0), (0, 1, 0.0)):
+        ring(degree, octave, 0.3, home, pan, 5.0)
+
+    for degree, start, stop in BED:
+        for note in scale.chord(degree, 3, -2):
+            if bed == "choir":
+                voice = audio.choir(hz(note), stop - start, 0.14, 1.0, 1.6, "u")
+            else:
+                voice = audio.pad(hz(note), stop - start, 0.16, 1.4, 1.8, 0.3)
+            audio.add(track, voice, start, **kw)
+        root = scale.note(degree, -3)
+        root += 12 if root < 40 else 0
+        low = audio.pad(hz(root), stop - start, 0.14, 1.4, 1.8, 0.15)
+        audio.add(track, low, start, **kw)
+    return audio.master(style.room(track, rng, circular=False), loop=False)
 
 
 def generate(settings: ImageProcessingSettings = None):
     """
-    Dudeney's hinged dissection of an equilateral triangle into a square, as a loop.
+    Euclid's orchard: the lattice points (a, b) seen from the origin.
 
-    Triangle ABC of side 2 (area √3); the square has side 3^(1/4). D, E are the
-    midpoints of BC and AC, F lies on AB with |DF| = 3^(1/4), G = F + (1, 0), and P, Q
-    are the feet of the perpendiculars from E and G onto DF. The pieces AFPE, EPQDC,
-    FGQP and GBDQ are hinged at E, D and G; turning hinge E by −π and hinges D and G by
-    +π (G carried along by the D piece) closes the square without any overlap. Each
-    hinge follows a smootherstep in seconds, staggered by STAGGER: fold from
-    FOLD_START, unfold in reverse order from UNFOLD_START, rest on both shapes, so the
-    loop closes exactly (frame 0 and t = 1 are the resting triangle). The whole figure
-    turns by g·SQUARE_TILT (g the mean hinge progress) so the square lands
-    axis-aligned, and is re-centred on its area centroid every frame.
+    A tree at (a, b) is visible from (0, 0) iff gcd(a, b) = 1; otherwise it lies
+    exactly behind (a/g, b/g). The fraction of visible trees within radius R
+    tends to 1/zeta(2) = 6/pi^2 (with error O(log R / R)).
 
-    Behind it, the triangle tiling and the square tiling of the plane, each cell cut
-    into the same four pieces, crossfade as (1 − g)³ and g³ in the figure's moving
-    frame, so they show at the rests and step back during the swings. The scale is
-    SCALE at rest and zooms out just enough to keep the open chain inside FIT (a
-    periodic table of the needed scale, eroded and smoothed). Each
-    frame is a pure function of t, drawn with cv2 at 2x on the thread pool: tiling
-    lines and ECHOES ghost outlines at earlier times (additive), the filled pieces with
-    lighter rims, the hinges, then INTER_AREA downsample, a quarter-resolution bloom
-    and two LaTeX lines. --seed only permutes the piece colours (and seeds the
-    soundtrack's root and room via settings.audio_rng).
+    Time drives one thing, the radius R(t) of the lit disc: log R eases out
+    from 1.45 to 100 trees over 12.2 s, while its on-screen radius grows from
+    250 to 1250 px, so the zoom (px per tree) falls from ~170 to 12.5. Each
+    pixel finds its nearest lattice point by rounding, looks up that tree's
+    gcd and distance in a precomputed (2M+1)^2 table and draws an anti-aliased
+    disc: gold if visible, coloured by the smallest prime of the gcd if hidden,
+    dim grey if still outside the disc. Visible trees flash as the front
+    passes (decay in log R). Per-pixel on the GPU at 2x supersampling, with a
+    two-scale bloom; while zoomed in, cv2 draws the lines of sight from the
+    viewer to each visible tree and the shadow lines behind them. The counter
+    is the exact running fraction of visible trees within R; the last 2.8 s
+    rest on 6/pi^2 and the series 1 + 1/4 + 1/9 + ... = pi^2/6, with a 0.4 s
+    fade. The picture uses no randomness; the seed only sets the soundtrack.
     """
     settings = settings or ImageProcessingSettings(1)
-    rng = settings.rng
-    colours = [
-        np.array(hex_to_bgr(PIECE_COLOURS[i]), np.float32) for i in rng.permutation(4)
-    ]
-    rims = [(0.55 * c + 0.45 * 255).tolist() for c in colours]
-    fills = [c.tolist() for c in colours]
-    bg = np.array(hex_to_bgr(BACKGROUND), np.float32)
-    hinge = hex_to_bgr(HINGE)
-    shift = 3
-    one = 1 << shift
-    W2, H2 = WIDTH * SS, HEIGHT * SS
-    background = np.full((H2, W2, 3), hex_to_bgr(BACKGROUND), np.uint8)
-    triangle_cells, square_cells = tilings()
-    cell_colours = [colours[k % 4] for k in range(len(triangle_cells))]
-    square_colours = [colours[k % 4] for k in range(len(square_cells))]
-
-    top = latex_mask(r"$\mathrm{four\ pieces{,}\ three\ hinges}$", 46)
-    bottom = latex_mask(r"$\frac{\sqrt{3}}{4}\,a^2\ =\ s^2$", 58)
-    text = np.array(hex_to_bgr(TEXT), np.float32)
-
-    def placed(seconds):
-        e, d, g = progress(seconds)
-        polys, hinges = pose(e, d, g)
-        centre = area_centroid(polys)
-        angle = (e + d + g) / 3 * SQUARE_TILT
-        return polys, hinges, centre, angle, (e + d + g) / 3
-
-    # The zoom: the largest scale (up to SCALE) at which the open chain fits inside
-    # FIT, eroded and smoothed over ZOOM_WINDOW on a fine periodic grid of times.
-    grid = np.arange(4000) / 4000 * DURATION
-    need = np.empty(len(grid))
-    for k, s in enumerate(grid):
-        polys, _, centre, angle, _ = placed(s)
-        local = np.abs(rotate(np.concatenate(polys), centre, angle) - centre).max(0)
-        need[k] = min(SCALE, FIT[0] / local[0], FIT[1] / local[1])
-    half = int(ZOOM_WINDOW / 2 / DURATION * len(grid))
-    padded = np.concatenate([need[-half:], need, need[:half]])
-    eroded = np.lib.stride_tricks.sliding_window_view(padded, 2 * half + 1).min(1)
-    eroded = np.concatenate([eroded[-half:], eroded, eroded[:half]])
-    kernel = np.hanning(2 * half + 1)
-    zoom_table = np.convolve(eroded, kernel / kernel.sum(), mode="valid")
-
-    def zoom(seconds):
-        return float(np.interp(seconds % DURATION, grid, zoom_table, period=DURATION))
-
-    def frame_transform(seconds):
-        polys, hinges, centre, angle, mix = placed(seconds)
-        scale = zoom(seconds)
-
-        def to_px(points):
-            local = rotate(np.asarray(points, float), centre, angle) - centre
-            x = CENTRE[0] + scale * local[..., 0]
-            y = CENTRE[1] - scale * local[..., 1]
-            return np.round(np.stack([x, y], -1) * SS * one).astype(np.int32)
-
-        return polys, hinges, to_px, mix
+    renderer = None
+    if not settings.audio_only:
+        renderer = Renderer()
 
     def render(frame):
-        seconds = frame / FRAME_COUNT * DURATION
-        polys, hinges, to_px, mix = frame_transform(seconds)
-        canvas = background.copy()
-        glow = np.zeros_like(canvas)
+        return renderer.frame(frame / (FRAME_COUNT - 1) * DURATION)
 
-        # The two tilings, crossfading.
-        for cells, cols, weight in (
-            (triangle_cells, cell_colours, (1 - mix) ** 3),
-            (square_cells, square_colours, mix**3),
-        ):
-            if weight < 0.01:
-                continue
-            middle = to_px(np.array([p.mean(0) for p in cells])) / (SS * one)
-            margin = 1.6 * zoom(seconds)
-            visible = (
-                (middle[:, 0] > -margin)
-                & (middle[:, 0] < WIDTH + margin)
-                & (middle[:, 1] > -margin)
-                & (middle[:, 1] < HEIGHT + margin)
-            )
-            for p, c in zip(
-                [p for p, v in zip(cells, visible) if v],
-                [c for c, v in zip(cols, visible) if v],
-            ):
-                cv2.polylines(
-                    glow,
-                    [to_px(p)],
-                    True,
-                    (TILE_ALPHA * weight * c).tolist(),
-                    SS,
-                    cv2.LINE_AA,
-                    shift,
-                )
-
-        # Ghost outlines at earlier times.
-        for j in range(ECHOES, 0, -1):
-            ghost, _, ghost_px, _ = frame_transform(seconds - j * ECHO_DT)
-            level = 0.42 * (1 - j / (ECHOES + 1)) ** 1.5
-            for p, c in zip(ghost, colours):
-                cv2.polylines(
-                    glow,
-                    [ghost_px(p)],
-                    True,
-                    (level * c).tolist(),
-                    SS,
-                    cv2.LINE_AA,
-                    shift,
-                )
-        canvas = cv2.add(canvas, glow)
-
-        # The pieces.
-        for p, fill, rim in zip(polys, fills, rims):
-            pts = to_px(p)
-            cv2.fillPoly(canvas, [pts], fill, cv2.LINE_AA, shift)
-            cv2.polylines(canvas, [pts], True, rim, SS * 3, cv2.LINE_AA, shift)
-        for h in hinges:
-            cv2.circle(
-                canvas, tuple(to_px(h)), 11 * SS * one, hinge, -1, cv2.LINE_AA, shift
-            )
-
-        image = cv2.resize(canvas, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
-        image = image.astype(np.float32)
-        small = cv2.resize(
-            image, (WIDTH // 4, HEIGHT // 4), interpolation=cv2.INTER_AREA
-        )
-        small = cv2.GaussianBlur(np.maximum(small - bg, 0), (0, 0), 7)
-        image += BLOOM * cv2.resize(
-            small, (WIDTH, HEIGHT), interpolation=cv2.INTER_LINEAR
-        )
-        blit_mask(image, top, WIDTH // 2, 170, text, 0.8, anchor="centre")
-        blit_mask(image, bottom, WIDTH // 2, HEIGHT - 300, text, 0.9, anchor="centre")
-        return np.clip(image, 0, 255).astype(np.uint8)
-
-    render_frames(settings, render, FRAME_COUNT, hook=HOOK, hook_y=HOOK_Y, hook_colour=HOOK_COLOUR)
-    style = settings.audio_tag if settings.audio_tag in STYLES else STYLE
-    track = soundtrack(style, settings.audio_rng)
-    settings.save_video(fps=FPS, crf=18, audio=track)
+    render_frames(settings, render, FRAME_COUNT, parallel=False, rgb=True, hook=HOOK, hook_y=HOOK_Y, hook_colour=HOOK_COLOUR)
+    del renderer
     gc.collect()
+    tag = settings.audio_tag
+    track = soundtrack(settings.audio_rng, tag if tag in TAGS else STYLE)
+    settings.save_video(fps=FPS, crf=18, audio=track)
 
 
 if __name__ == "__main__":

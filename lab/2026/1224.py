@@ -1,425 +1,486 @@
 """
-The Hidden Walls Inside a Flow
+The Mandelbrot Set Is Hiding Inside Itself
 
-Water turning in two whirlpools, one above the other, while the line between them sways.
-The glowing curves are hidden walls inside the flow, and the water treats them as real.
+A zoom into the Mandelbrot fractal, three hundred million times closer, down
+one of the spirals of Seahorse Valley. At the bottom of the dive waits a
+perfect copy of the whole Mandelbrot set, cardioid, bulbs and antenna,
+turned to stand exactly as the first frame did.
 
-A drop of ink that lands on a violet line is torn apart: those walls repel, and neighbouring
-specks of water race away from them. Gold lines attract: the water is squeezed onto them, so
-every drop is drawn out along a gold curve. Both are found by asking, at each point, how fast
-two specks side by side would separate in the flow's future (violet) or its past (gold): the
-finite-time Lyapunov exponent. Oceanographers call these Lagrangian coherent structures and use
-them to predict where oil spills and lost swimmers will drift.
+Every pixel is a number c. Start at z = 0 and repeat z ↦ z² + c: if z never
+flies away, c is in the set (black); the colours count how fast it escapes.
+That one rule hides infinitely many miniature Mandelbrot sets along its
+filaments, each dressed in its own hair of spirals. If the whole set were a
+football field wide, this copy would be smaller than a bacterium.
 
-Listen: each new drop of ink strikes a soft piano note, higher for drops higher up, and a
-quieter note answers as the drop begins to tear. Underneath, a hushed choir changes chord
-with every swing of the flow.
+Listen: every time the counter gains a zero, a gamelan bell rings one step
+lower, sinking with the dive, until the home chord lands on the copy.
 
-Made with Python & PyTorch. Sound synthesized in NumPy.
-#lagrangiancoherentstructures #fluiddynamics #mathart #generativeart #randomplots
+Made with Python, NumPy, Numba & OpenCV. Sound synthesized in NumPy.
+#mandelbrotzoom #fractal #mathart #generativeart #randomplots
 """
 
 import gc
 
+import cv2
+import mpmath as mp
 import numpy as np
-import torch
 from loguru import logger
+from numba import njit, prange
 
 from common import audio
-from common.gpu import blur, gaussian_kernel, select_device, splat, wide_blur
 from common.image_processing import ImageProcessingSettings
-from common.music import PROGRESSIONS, STYLES, Scale
-from common.video import FPS, HEIGHT, WIDTH, frame_count, render_frames
+from common.music import Scale
+from common.video import (
+    FPS,
+    HEIGHT,
+    WIDTH,
+    blit_mask,
+    frame_count,
+    hex_to_bgr,
+    latex_mask,
+    palette_lut,
+    render_frames,
+    smoothstep,
+)
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = 'This water has invisible walls'
+HOOK = 'Zoom 300 million times. Find this again.'
 HOOK_Y = 230
 HOOK_COLOUR = "#f4f0e7"
 
-DURATION = 15.0  # seconds
+DURATION = 15.0  # seconds, a one-shot
 FRAME_COUNT = frame_count(DURATION)
 
-# The flow: a time-periodic double gyre, stood upright to fill the frame.
-AMPLITUDE = 0.1  # stream-function amplitude A
-WOBBLE = 0.25  # epsilon: how far the dividing line swings
-PERIOD = 10.0  # flow time of one swing
-PERIODS_PER_LOOP = 2  # whole swings per video loop
-LENGTH = (
-    HEIGHT / WIDTH
-)  # the box is 1 wide and 16/9 tall (two gyres, one above the other)
-WINDOW = 25.0  # flow time of the FTLE integration, forward and backward
-DT = 0.1  # RK4 step (flow time)
-PHASE0 = 0.0  # flow time at the start of the loop
+# --- The target -------------------------------------------------------------------
+# The nucleus of a period-27 minibrot in Seahorse Valley (refined to 50 digits).
+NUCLEUS = ("-0.7746880598389581374206918", "-0.137407864636067237829304")
+PERIOD = 27
+LOCAL_CENTRE = -0.5  # frame centre, in the minibrot's own coordinates (as at start)
 
-# Dust: faint particles everywhere, born on a periodic schedule, each living
-# DUST_LIFE of the loop. Drops: small discs of bright ink, DROPS per loop.
-DUST = 8_000
-DUST_LIFE = 0.5
-DUST_WEIGHT = 1.2
-DROPS = 14
-DROP_POINTS = 64_000
-DROP_RADIUS = 0.025
-DROP_LIFE = 0.7
-DROP_WEIGHT = 0.035
-WALL_CLEARANCE = 0.06  # drops are placed so their ink keeps off the walls
-RIM_PX = 14.0  # lines fade out within this many pixels of the walls
-CORE = 0.8  # white-hot cores on the strongest ridges
+# --- The dive ---------------------------------------------------------------------
+START_CENTRE = -0.5  # the first frame's centre (the whole set)
+START_PX = 2.2e-3  # complex units per pixel in the first frame
+ZOOM_END = 13.0  # s: the zoom lands; the rest is a hold on the copy
+EASE_IN, EASE_OUT = 0.5, 3.5  # s of acceleration and of landing
 
-# Colours (RGB, 0..1)
-TOP_WATER = "#0d0a1e"  # water that came from the upper gyre
-LOW_WATER = "#050b16"  # ... from the lower gyre
-REPEL = "#6d5cff"  # forward FTLE ridges: repelling walls
-ATTRACT = "#ffb43c"  # backward FTLE ridges: attracting walls
-DUST_COLOUR = "#fff1d6"
-DROP_COLOUR = "#d9f4ff"
+# --- The exponential map ------------------------------------------------------------
+COLUMNS = 4096  # angular samples; rows are spaced by the same angle in log r
+MAX_ITER = 9000
+SETTLED = 1e-12  # relative squared distance at which an orbit counts as periodic
+ESCAPE = 1e8  # |z|² bailout
+CORE = 0.15  # radius (in minibrot units) inside which everything is interior
+LEVELS = 9  # mip levels for the oversampled middle of the screen
 
-# Sound
-STYLE = "piano_choir"  # a SOUNDS tag; an --audio-only tag naming another wins
-SOUNDS = {  # tag -> (lead style, mode override or None, bed voice)
-    "felt_piano": ("felt_piano", "dorian", "pad"),
-    "piano_choir": ("felt_piano", "dorian", "choir"),
-    "bamboo_flute": ("bamboo_flute", None, "pad"),
+# --- Look -------------------------------------------------------------------------
+BACKGROUND = "#05030b"
+PALETTE = [
+    "#05030b",
+    "#1d1147",
+    "#4b2a8a",
+    "#b6407f",
+    "#f08a5d",
+    "#ffd9a0",
+    "#fff6e6",
+    "#f08a5d",
+    "#8e2f6e",
+    "#2a165c",
+    "#05030b",
+]
+CYCLES = 2  # palette cycles per 27-fold change in escape time
+PHASE = 0.0  # palette phase of the far field: dark
+LOG_NU_MAX = np.log(MAX_ITER)  # texture quantisation of log escape time
+FLOOR_PERCENTILE = 2  # the "far field" escape time of a ring of the map
+FLOOR_SMOOTH = 600  # rows (± 0.9 e-folds) of smoothing for it
+FAR_RADIUS = 1000  # px: where on screen the far field is measured
+INTERIOR = "#000000"
+TEXT, TEXT_Y, TEXT_SIZE = "#fff6e6", 1540, 76
+SHADOW = 14  # px: dark halo behind the counter
+
+# --- Sound ------------------------------------------------------------------------
+LANDING = 0.985  # fraction of the dive at which the home chord lands
+STYLE = "gamelan"  # a key of SOUNDS; an --audio-only tag naming one overrides it
+SOUNDS = {  # tag: (lead voice, scale, melody roots, bed voice)
+    "gamelan": (audio.bell, "pelog", range(60, 68), "choir"),
+    "handpan": (audio.handpan, "minor", range(57, 65), "pad"),
+    "handpan_pelog": (audio.handpan, "pelog", range(55, 63), "choir"),
 }
-CHORDS = PROGRESSIONS["drift"]  # one chord per half swing of the flow
-
-KERNEL = """
-template <typename T> void advect(T x0, T y0, T t0, T duration, T& x1, T& y1) {{
-    auto velocity = [](float x, float y, float t, float& u, float& v) {{
-        const float pi = 3.14159265358979f;
-        float e = {wobble}f * __sinf({omega}f * fmodf(t, {period}f));
-        float s = x * {two_over_l}f;
-        float f = e * s * s + (1.0f - 2.0f * e) * s;
-        float fs = 2.0f * e * s + 1.0f - 2.0f * e;
-        float sf, cf, sy, cy;
-        __sincosf(pi * f, &sf, &cf);
-        __sincosf(pi * y, &sy, &cy);
-        u = -pi * {amp}f * sf * cy;
-        v = pi * {amp}f * cf * sy * fs * {two_over_l}f;
-    }};
-    float x = x0, y = y0, t = t0;
-    int n = (int)ceilf(fabsf(duration) / {dt}f);
-    float h = n > 0 ? duration / n : 0.0f;
-    for (int i = 0; i < n; ++i) {{
-        float u1, v1, u2, v2, u3, v3, u4, v4;
-        velocity(x, y, t, u1, v1);
-        velocity(x + 0.5f * h * u1, y + 0.5f * h * v1, t + 0.5f * h, u2, v2);
-        velocity(x + 0.5f * h * u2, y + 0.5f * h * v2, t + 0.5f * h, u3, v3);
-        velocity(x + h * u3, y + h * v3, t + h, u4, v4);
-        x += h / 6.0f * (u1 + 2.0f * u2 + 2.0f * u3 + u4);
-        y += h / 6.0f * (v1 + 2.0f * v2 + 2.0f * v3 + v4);
-        t += h;
-    }}
-    x1 = x;
-    y1 = y;
-}}
-"""
 
 
-def _rgb(colour):
-    return [int(colour[i : i + 2], 16) / 255.0 for i in (1, 3, 5)]
-
-
-class Flow:
-    """The double gyre's flow map on the GPU, as one fused CUDA kernel (jiterator)."""
-
-    def __init__(self, device):
-        self.device = device
-        code = KERNEL.format(
-            wobble=WOBBLE,
-            omega=2 * np.pi / PERIOD,
-            two_over_l=2.0 / LENGTH,
-            amp=AMPLITUDE,
-            dt=DT,
-            period=PERIOD,
-        )
-        if device.type == "cuda":
-            from torch.cuda.jiterator import _create_multi_output_jit_fn
-
-            self._kernel = _create_multi_output_jit_fn(code, num_outputs=2)
-        else:
-            self._kernel = None
-
-    def velocity(self, x, y, t):
-        e = WOBBLE * torch.sin(2 * np.pi / PERIOD * t)
-        s = x * (2.0 / LENGTH)
-        f = e * s * s + (1 - 2 * e) * s
-        fs = 2 * e * s + 1 - 2 * e
-        u = -np.pi * AMPLITUDE * torch.sin(np.pi * f) * torch.cos(np.pi * y)
-        v = np.pi * AMPLITUDE * torch.cos(np.pi * f) * torch.sin(np.pi * y) * fs
-        return u, v * (2.0 / LENGTH)
-
-    def advect(self, x, y, t0, duration):
-        """Positions after `duration` (tensor or float, signed) from flow time t0."""
-        t0 = torch.as_tensor(t0, dtype=torch.float32, device=self.device)
-        duration = torch.as_tensor(duration, dtype=torch.float32, device=self.device)
-        t0, duration = torch.broadcast_tensors(t0, duration, x)[:2]
-        if self._kernel is not None:
-            return self._kernel(x, y, t0.contiguous(), duration.contiguous())
-        # CPU fallback: fixed-step RK4 with the largest step count (slow).
-        n = int(np.ceil(float(duration.abs().max()) / DT))
-        h = duration / max(n, 1)
-        t = t0.clone()
-        for _ in range(n):
-            u1, v1 = self.velocity(x, y, t)
-            u2, v2 = self.velocity(x + 0.5 * h * u1, y + 0.5 * h * v1, t + 0.5 * h)
-            u3, v3 = self.velocity(x + 0.5 * h * u2, y + 0.5 * h * v2, t + 0.5 * h)
-            u4, v4 = self.velocity(x + h * u3, y + h * v3, t + h)
-            x = x + h / 6 * (u1 + 2 * u2 + 2 * u3 + u4)
-            y = y + h / 6 * (v1 + 2 * v2 + 2 * v3 + v4)
-            t = t + h
-        return x, y
-
-
-LOOP_TIME = PERIODS_PER_LOOP * PERIOD  # flow time of one video loop
-
-
-def flow_time(t):
-    """Video time t in [0, 1) -> flow time; whole swings per loop."""
-    return PHASE0 + PERIODS_PER_LOOP * PERIOD * t
-
-
-def ftle(flow, gx, gy, t0, window):
-    """Finite-time Lyapunov exponent over [t0, t0 + window] on the pixel grid."""
-    x1, y1 = flow.advect(gx, gy, t0, window)
-    h = 1.0 / WIDTH
-    # central differences (one-sided at the edges via torch.gradient)
-    dxdi, dxdj = torch.gradient(x1, spacing=h)
-    dydi, dydj = torch.gradient(y1, spacing=h)
-    # rows are x (vertical), columns are y (horizontal)
-    a = dxdi * dxdi + dydi * dydi
-    b = dxdi * dxdj + dydi * dydj
-    c = dxdj * dxdj + dydj * dydj
-    tr = a + c
-    det = a * c - b * b
-    lam = 0.5 * (tr + torch.sqrt(torch.clamp(tr * tr - 4 * det, min=0)))
-    return torch.log(torch.clamp(lam, min=1.0)) / (2 * abs(window)), x1, y1
-
-
-@torch.no_grad()
-def _drop_centre(flow, when, rng):
+@njit(parallel=True, fastmath=True, nogil=True, cache=True)
+def exp_map(ref, offset, log_r0, step, rows, cols, max_iter, out):
     """
-    Where a drop born at loop time `when` is placed: among the points that its
-    life will stretch hardest (forward FTLE over DROP_LIFE in the top 10 %),
-    the ones whose ink stays clear of the walls (a ring of 24 marker points
-    advected to half, three quarters and all of the life), then one at random.
+    Smooth escape time of c = centre + r e^{iθ} on a log-polar grid, by perturbation
+    around the periodic reference orbit `ref` (with rebasing), -1 for interior.
     """
-    step = 8
-    rows = torch.arange(0.15, LENGTH - 0.15, step / WIDTH, device=flow.device)
-    cols = torch.arange(0.15, 0.85, step / WIDTH, device=flow.device)
-    gx, gy = (g.flatten() for g in torch.meshgrid(rows, cols, indexing="ij"))
-    t0 = flow_time(when)
-    life = DROP_LIFE * LOOP_TIME
-    sigma, _, _ = ftle(flow, gx.view(len(rows), -1), gy.view(len(rows), -1), t0, life)
-    sigma = sigma.flatten()
-    keep = sigma >= torch.quantile(sigma, 0.9)
-    cx, cy, sigma = gx[keep], gy[keep], sigma[keep]
-    angle = torch.linspace(0, 2 * np.pi, 25, device=flow.device)[:-1]
-    mx = (cx[:, None] + DROP_RADIUS * torch.cos(angle)).flatten()
-    my = (cy[:, None] + DROP_RADIUS * torch.sin(angle)).flatten()
-    near = torch.zeros_like(cx)
-    for fraction in (0.5, 0.75, 1.0):
-        px, py = flow.advect(mx, my, t0, fraction * life)
-        wall = torch.minimum(torch.minimum(px, LENGTH - px), torch.minimum(py, 1 - py))
-        near += (wall < WALL_CLEARANCE).float().view(len(cx), -1).mean(1)
-    good = torch.nonzero(near <= torch.quantile(near, 0.1)).flatten().cpu()
-    i = int(good[rng.integers(len(good))])
-    return float(cx[i]), float(cy[i])
+    period = ref.shape[0] - 1
+    for i in prange(rows):
+        r = np.exp(log_r0 - i * step)
+        for j in range(cols):
+            theta = 2 * np.pi * j / cols
+            dc = offset + r * complex(np.cos(theta), np.sin(theta))
+            dz = 0j
+            m = 0
+            nu = -1.0
+            saved = 0j
+            events = 0
+            next_save = 1
+            for n in range(max_iter):
+                dz = (2 * ref[m] + dz) * dz + dc
+                m += 1
+                if m == period:
+                    m = 0
+                z = ref[m] + dz
+                r2 = z.real * z.real + z.imag * z.imag
+                if r2 > ESCAPE:
+                    nu = n + 2 - np.log2(0.5 * np.log(r2))
+                    break
+                if r2 < dz.real * dz.real + dz.imag * dz.imag:
+                    dz = z
+                    m = 0
+                if m == 0:  # z == dz here: check for a settled cycle
+                    d = dz - saved
+                    if d.real * d.real + d.imag * d.imag < SETTLED * r2:
+                        break
+                    events += 1
+                    if events == next_save:
+                        saved = dz
+                        next_save *= 2
+            out[i, j] = nu
 
 
-def soundtrack(drops, tag, rng):
+def minibrot():
+    """The nucleus (mp), its reference orbit (float64, period + 1 points) and size."""
+    mp.mp.dps = 50
+    c = mp.mpc(*NUCLEUS)
+    for _ in range(8):  # Newton on z_p(c) = 0
+        z, dz = mp.mpc(0), mp.mpc(0)
+        for _ in range(PERIOD):
+            dz = 2 * z * dz + 1
+            z = z * z + c
+        c -= z / dz
+    z, b, l = mp.mpc(0), mp.mpc(1), mp.mpc(1)
+    orbit = [0j]
+    for _ in range(1, PERIOD):
+        z = z * z + c
+        l *= 2 * z
+        b += 1 / l
+        orbit.append(complex(z))
+    orbit.append(0j)
+    size = 1 / (b * l * l)  # c ≈ nucleus + size · (main-set coordinate)
+    return c, np.array(orbit), size
+
+
+def zoom_progress(seconds):
+    """Fraction of the dive (in log scale) done by `seconds`, eased at both ends."""
+    s = np.linspace(0, ZOOM_END, 4001)
+    speed = smoothstep(np.clip(s / EASE_IN, 0, 1)) * (
+        1 - smoothstep(np.clip((s - (ZOOM_END - EASE_OUT)) / EASE_OUT, 0, 1))
+    )
+    done = np.concatenate([[0], np.cumsum(0.5 * (speed[1:] + speed[:-1]))])
+    return np.interp(seconds, s, done / done[-1])
+
+
+def decade_times(scale_end):
     """
-    Ambient, and a loop like the picture (everything circular). The bed is a
-    slow chord that changes every half swing of the flow (CHORDS, four per
-    loop), a pad or a soft "u" choir, low-passed darker when the dividing line
-    is still and brighter as it swings hardest (|sin ωt|). Each drop of ink
-    sounds one lead note when it appears, higher for drops higher on screen and
-    panned to its side; a softer note two steps up answers when its ink starts
-    to be torn along the walls (40 % into its life). A quiet piano root under
-    each chord; the bed is high-passed at 90 Hz.
+    Seconds at which the zoom crosses ×10, ×100, ... (the counter's ticks), and the
+    moment the dive lands (LANDING of the way, in log scale).
     """
-    lead_style, mode, bed = SOUNDS[tag]
-    style = STYLES[lead_style]
-    scale = Scale(int(rng.choice(style.roots)), mode or style.mode)
+    s = np.linspace(0, DURATION, 30001)
+    decades = zoom_progress(s) * np.log10(1 / scale_end)
+    whole = np.arange(1, int(decades[-1]) + 1)
+    land = np.interp(LANDING, zoom_progress(s), s)
+    return np.interp(whole, decades, s), float(land)
+
+
+def soundtrack(scale_end, sound, rng):
+    """
+    One-shot ambient dive. A low bed (pad or choir) holds the scale's root and fifth,
+    its lowpass opening from dark to bright as the zoom deepens; each power of ten
+    the counter ticks past strikes the lead one scale step lower (the dive goes
+    down), with a soft upper neighbour half-way between ticks, panned left and right
+    in turn; when the copy settles into place, the home chord is struck, which the
+    choir/pad swells under and lets ring through the hold.
+    """
+    lead, mode, roots, bed = sound
+    scale = Scale(int(rng.choice(roots)), mode)
+    ticks, land = decade_times(scale_end)
+    n = len(ticks)
     track = audio.silence(DURATION)
-    span = DURATION * DROP_LIFE
-    for when, cx, cy in drops:
-        degree = int(round(6 * (1 - cx / LENGTH))) - 1
-        side = 0.7 * (2 * cy - 1)
-        for delay, step, velocity in ((0.0, 0, 0.5), (0.4 * span, 2, 0.28)):
-            held = dict(length=2.2) if style.voice is audio.flute else {}
-            note = style.voice(scale.hz(degree + step), velocity, **held)
-            audio.add(track, audio.pan(note, side), when * DURATION + delay)
-    track = audio.delay(track, 60.0 / 64 * 1.5, feedback=0.3, wet=0.18)
 
-    swings = 2 * PERIODS_PER_LOOP  # half swings per loop
-    length = DURATION / swings
-    bed_track = audio.silence(DURATION)
-    for i in range(swings):
-        chord = scale.chord(CHORDS[i % len(CHORDS)], 3, -1)
-        for note in chord:
-            hz = float(audio.midi_to_hz(note))
-            if bed == "choir":
-                sound = audio.choir(hz, length + 0.6, 0.3, vowel="u")
-            else:
-                sound = audio.pad(hz, length + 0.6, 0.24, 1.2, 1.8, 0.35)
-            audio.add(bed_track, sound, i * length - 0.3)
-        root = float(audio.midi_to_hz(chord[0]))
-        bass = style.bass(root, 0.3)
-        audio.add(bed_track, audio.highpass(audio.pan(bass, 0.0), 70.0), i * length)
-    t = np.arange(len(bed_track)) / audio.SAMPLE_RATE
-    swing = np.abs(np.sin(2 * np.pi * PERIODS_PER_LOOP * t / DURATION))[:, None]
-    bed_track = audio.highpass(bed_track, 90.0)  # keep the low end clear
-    dark = audio.lowpass(bed_track, 700.0)
-    bright = audio.lowpass(bed_track, 2200.0)
-    track += dark * (1 - swing) + bright * swing
-    logger.info(f"Soundtrack {tag}: root {scale.root}, {len(drops)} drops")
-    return audio.master(style.room(track, rng))
+    # Bed: root + fifth (+ octave), two dark/bright copies cross-faded by depth.
+    layer = audio.silence(DURATION)
+    for midi, velocity in (
+        (scale.root - 24, 0.14),
+        (scale.root - 12, 0.30),
+        (scale.root - 5, 0.22),
+        (scale.root, 0.12),
+    ):
+        hz = float(audio.midi_to_hz(midi))
+        audio.add(
+            layer,
+            audio.pad(
+                hz, DURATION - 0.6, velocity, attack=1.2, release=1.5, brightness=0.35
+            ),
+            0.0,
+            circular=False,
+        )
+        if bed == "choir":
+            voice = audio.choir(
+                2 * hz,
+                DURATION - 1.2,
+                0.5 * velocity,
+                attack=2.5,
+                release=1.5,
+                vowel="u",
+            )
+            audio.add(layer, voice, 0.4, circular=False)
+    t = np.arange(len(track)) / audio.SAMPLE_RATE
+    depth = np.interp(
+        t,
+        np.linspace(0, DURATION, 30001),
+        zoom_progress(np.linspace(0, DURATION, 30001)),
+    )[:, None]
+    track += audio.lowpass(layer, 450.0, circular=False) * (1 - depth)
+    track += audio.lowpass(layer, 2200.0, circular=False) * depth
+
+    # Strikes: the opening note, then one step down per power of ten.
+    size = len(scale.steps)
+    top = n + 2  # degrees above the root at the start
+    audio.add(track, audio.pan(lead(scale.hz(top), 0.55), 0.0), 0.05, circular=False)
+    for i, when in enumerate(ticks):
+        degree = top - 1 - i
+        side = -0.35 if i % 2 else 0.35
+        note = lead(scale.hz(degree), 0.5 + 0.15 * i / n)
+        audio.add(track, audio.pan(note, side), float(when), circular=False)
+        later = 0.5 * (when + (ticks[i + 1] if i + 1 < n else land))
+        echo = lead(scale.hz(degree + 2), 0.22)
+        audio.add(track, audio.pan(echo, -side), float(later), circular=False)
+    # Landing: the home chord, low root to octave.
+    for degree, velocity, side in ((0, 0.75, 0.0), (2, 0.45, -0.3), (size, 0.5, 0.3)):
+        audio.add(
+            track,
+            audio.pan(lead(scale.hz(degree), velocity), side),
+            land,
+            circular=False,
+        )
+    audio.add(
+        track,
+        audio.pan(lead(scale.hz(0, octave=-1), 0.55), 0.0),
+        land + 0.02,
+        circular=False,
+    )
+    swell = audio.silence(DURATION)
+    for midi in (scale.root - 12, scale.root - 5, scale.root):
+        voice = audio.choir(
+            float(audio.midi_to_hz(midi)),
+            DURATION - land - 0.6,
+            0.18,
+            attack=0.8,
+            release=1.2,
+            vowel="o",
+        )
+        audio.add(swell, voice, land - 0.3, circular=False)
+    track += audio.lowpass(swell, 2500.0, circular=False)
+
+    track = audio.delay(track, 0.42, feedback=0.3, wet=0.2, circular=False)
+    track = audio.reverb(track, rng, 3.2, 0.38, tone=4000.0, circular=False)
+    return audio.master(track, loop=False)
 
 
 def generate(settings: ImageProcessingSettings = None):
     """
-    Lagrangian coherent structures of the time-periodic double gyre (Shadden,
-    Lekien & Marsden 2005), as an exact loop rendered frame by frame on the GPU.
+    A one-shot zoom into the Mandelbrot set, z ↦ z² + c, from the whole set down to
+    the period-27 minibrot whose nucleus is NUCLEUS (size ≈ 3.1e-9), by 3.2e8.
 
-    Flow: ψ = A sin(π f(s, t)) sin(π y), f = e s² + (1 − 2e) s, e = ε sin(ωt),
-    with s = 2x/L so the two gyres fill a 1 × 16/9 box stood upright (x down
-    the screen, y across); u = (−∂ψ/∂y, ∂ψ/∂x). A = 0.1, ε = 0.25, ω = 2π/10,
-    and one video loop is PERIODS_PER_LOOP = 2 periods of flow time.
+    The size estimate s = 1 / (b l²) (with l = ∏ 2z_k, b = Σ 1/l_k along the nucleus
+    orbit) gives the minibrot's scale and orientation: c ≈ nucleus + s c'. The view is
+    centred on c' = LOCAL_CENTRE, the same point of the copy as the global centre of
+    the first frame (c = -0.5), and turned so the antenna points up: the screen axis
+    rotates from i to i s/|s| while the scale shrinks from START_PX to START_PX |s|,
+    so the last frame frames the copy exactly as the first frames the set. The first
+    frame's centre drifts onto the target as (px/px₀)².
 
-    Every frame is a pure function of t. The flow map over [t, t ± WINDOW]
-    (WINDOW = 25) of every pixel is integrated with fixed-step RK4 (DT = 0.1)
-    in one fused CUDA kernel (torch jiterator, fast-math sincos); its gradient
-    by central differences gives the Cauchy–Green tensor and the FTLE
-    σ = ln λ_max / (2 |T|). Forward ridges (repelling LCS) are violet, backward
-    ridges (attracting LCS) gold, both scaled by fixed quantiles of a few sample
-    frames, with white cores on the strongest, faded at the rim (the walls
-    shear everything). The background tints each pixel by the gyre its water
-    came from WINDOW ago. FTLE is periodic in t, so the loop closes exactly.
-
-    Ink: DROPS discs of DROP_POINTS particles, born at staggered loop times and
-    living DROP_LIFE of the loop, each placed (from settings.rng, with a
-    forward-FTLE search, see `_drop_centre`) where its life will stretch it
-    hard but keep it off the walls; plus faint dust everywhere. Each particle's
-    position is the flow map from its birth to now, evaluated in the same
-    kernel, so the dust too is a pure function of t; ages wrap modulo the loop.
-    Splatted bilinearly, then a light blur, a quarter-size bloom and an
-    exponential tone curve.
-
-    Sound (secondary, from the same drops and the flow's swing): see
-    `soundtrack`. Rendered and posted with the default --seed 0 (audio seed
-    0, STYLE "piano_choir": felt-piano accents in C# dorian over a "u" choir).
+    Render: one exponential map (log-polar image) around the target holds every
+    frame. Row k is a circle of radius r = r₀ e^{-kΔ}, column j the angle jΔ, with
+    Δ = 2π/COLUMNS so cells are square; each sample is the smooth escape time by
+    perturbation, z = Z + δ, δ ↦ (2Z + δ)δ + δc, around the nucleus orbit Z (exactly
+    periodic, so it never runs out), rebasing δ ↦ z whenever |z| < |δ|. Interior
+    points stop on Brent's cycle check or MAX_ITER. Colour is a palette cycled in
+    log(escape time), CYCLES turns per factor of 27 (the copy's escape times are
+    ~27× the set's), so the copy wears the first frame's colours. A frame is then
+    a cv2.remap of that map (ρ, θ per pixel), blended between mip levels where the
+    map is denser than the screen, plus a LaTeX magnification counter.
     """
     settings = settings or ImageProcessingSettings(1)
-    rng = settings.rng
-    device = select_device()
 
-    # Dust and drops: seeds, birth phases, lives and weights, drawn once.
-    seed_x = [rng.uniform(0, LENGTH, DUST)]
-    seed_y = [rng.uniform(0, 1, DUST)]
-    birth = [rng.uniform(0, 1, DUST)]
-    life = [np.full(DUST, DUST_LIFE)]
-    weight = [np.full(DUST, DUST_WEIGHT)]
-    is_drop = [np.zeros(DUST)]
-    flow = Flow(device)
-    drops = []  # (loop time of birth, centre x, centre y), for the soundtrack
-    for k in range(DROPS):
-        when = (k + 0.3 * rng.uniform()) / DROPS
-        cx, cy = _drop_centre(flow, when, rng)
-        drops.append((when, cx, cy))
-        r = DROP_RADIUS * np.sqrt(rng.uniform(0, 1, DROP_POINTS))
-        a = rng.uniform(0, 2 * np.pi, DROP_POINTS)
-        seed_x.append(cx + r * np.cos(a))
-        seed_y.append(cy + r * np.sin(a))
-        birth.append(np.full(DROP_POINTS, when))
-        life.append(np.full(DROP_POINTS, DROP_LIFE))
-        weight.append(np.full(DROP_POINTS, DROP_WEIGHT))
-        is_drop.append(np.ones(DROP_POINTS))
-    seed_x, seed_y, birth, life, weight, is_drop = (
-        np.concatenate(v) for v in (seed_x, seed_y, birth, life, weight, is_drop)
-    )
+    nucleus, ref, size = minibrot()
+    size_c = complex(size)
+    target = nucleus + size * LOCAL_CENTRE
+    offset = complex(target - nucleus)  # reference → target, exact enough in float64
+    start_centre = complex(mp.mpf(START_CENTRE) - target)  # first frame, relative
+    angle0, turn = np.pi / 2, np.angle(size_c)
+    scale_end = abs(size_c)
+    logger.info(f"Minibrot size {abs(size_c):.3e}, turned {np.degrees(turn):.1f} deg")
 
-    with torch.no_grad():
-        rows = (torch.arange(HEIGHT, device=device, dtype=torch.float32) + 0.5) / WIDTH
-        cols = (torch.arange(WIDTH, device=device, dtype=torch.float32) + 0.5) / WIDTH
-        gx, gy = torch.meshgrid(rows, cols, indexing="ij")
-        gx, gy = gx.contiguous(), gy.contiguous()
-        dust_x = torch.tensor(seed_x, dtype=torch.float32, device=device)
-        dust_y = torch.tensor(seed_y, dtype=torch.float32, device=device)
-        dust_birth = torch.tensor(birth, dtype=torch.float32, device=device)
-        dust_life = torch.tensor(life, dtype=torch.float32, device=device)
-        dust_weight = torch.tensor(weight, dtype=torch.float32, device=device)
-        dust_is_drop = torch.tensor(is_drop, dtype=torch.float32, device=device)
+    render = None  # an --audio-only run re-uses the frames on disk
+    if not settings.audio_only:
+        # --- The exponential map, once ---
+        rho_max = np.hypot(WIDTH / 2, HEIGHT / 2) + abs(start_centre) / START_PX + 4
+        log_r0 = np.log(rho_max * START_PX)
+        log_r1 = np.log(CORE * scale_end)
+        step = 2 * np.pi / COLUMNS
+        rows = int(np.ceil((log_r0 - log_r1) / step)) + 1
+        escape = np.empty((rows, COLUMNS), np.float32)
+        logger.info(f"Exponential map {rows}×{COLUMNS}")
+        exp_map(ref, offset, log_r0, step, rows, COLUMNS, MAX_ITER, escape)
+        logger.info(f"Exponential map done, {np.mean(escape < 0):.1%} interior")
 
-        # Brightness scale from a few sample times, fixed for the whole loop.
-        samples = []
-        for t in (0.0, 0.25, 0.5, 0.75):
-            for sign in (1, -1):
-                sigma, _, _ = ftle(flow, gx, gy, flow_time(t), sign * WINDOW)
-                samples.append(sigma[::4, ::4].flatten())
-        samples = torch.cat(samples)
-        lo = float(torch.quantile(samples, 0.78))
-        hi = float(torch.quantile(samples, 0.995))
-        logger.info(f"FTLE scale {lo:.3f} .. {hi:.3f}")
+        # Texture: log escape time (premultiplied by "outside") and "outside", as uint16,
+        # coloured per frame so every scale's far field sits at the same palette phase.
+        texture = np.zeros((rows + 2, COLUMNS, 2), np.uint16)
+        floor = np.full(rows, np.nan)
+        for a in range(0, rows, 512):
+            nu = escape[a : a + 512]
+            outside = nu > 0
+            log_nu = np.log(np.maximum(nu, 1.0))
+            texture[a : a + len(nu), :, 0] = np.round(
+                np.minimum(log_nu / LOG_NU_MAX, 1) * outside * 65535
+            )
+            texture[a : a + len(nu), :, 1] = outside * 65535
+            masked = np.where(outside, log_nu, np.inf)
+            low = np.percentile(masked, FLOOR_PERCENTILE, axis=1)
+            floor[a : a + len(nu)] = np.where(np.isfinite(low), low, np.nan)
+        del escape
+        # the far-field escape time at each radius: filled, monotone and smooth
+        known = np.flatnonzero(np.isfinite(floor))
+        floor = np.interp(np.arange(rows), known, floor[known])
+        floor = np.maximum.accumulate(floor)
+        floor = np.convolve(
+            np.pad(floor, FLOOR_SMOOTH, mode="edge"),
+            np.ones(2 * FLOOR_SMOOTH + 1) / (2 * FLOOR_SMOOTH + 1),
+            "valid",
+        )
+        lut = palette_lut(PALETTE, 1024)[:, ::-1].astype(np.float32) * 255  # BGR
+        interior = np.array(hex_to_bgr(INTERIOR), np.float32)
+        per_efold = CYCLES / np.log(PERIOD)
+        pyramid = [texture]
+        for _ in range(LEVELS):
+            prev = pyramid[-1]
+            pyramid.append(
+                cv2.resize(
+                    prev, (prev.shape[1] // 2, (prev.shape[0] + 1) // 2), cv2.INTER_AREA
+                )
+            )
+        pad = 2
+        pyramid = [np.concatenate([p[:, -pad:], p, p[:, :pad]], 1) for p in pyramid]
+        rho_star = 1 / step  # px radius where map cells match screen pixels
 
-        top = torch.tensor(_rgb(TOP_WATER), device=device)
-        low = torch.tensor(_rgb(LOW_WATER), device=device)
-        repel = torch.tensor(_rgb(REPEL), device=device)
-        attract = torch.tensor(_rgb(ATTRACT), device=device)
-        dust_colour = torch.tensor(_rgb(DUST_COLOUR), device=device)
-        drop_colour = torch.tensor(_rgb(DROP_COLOUR), device=device)
-        soft = gaussian_kernel(1.0, device)
-        white = torch.ones(3, device=device)
-        # the walls of the box shear everything: fade the lines out at the rim
-        edge = torch.minimum(torch.minimum(gx, LENGTH - gx), torch.minimum(gy, 1 - gy))
-        rim = torch.clamp(edge * WIDTH / RIM_PX, 0, 1)[..., None] ** 2
-        canvas = torch.zeros(HEIGHT, WIDTH, 3, device=device)
+        # --- Text ---
+        masks = [latex_mask(r"$\times\ 1$", TEXT_SIZE)]
+        masks += [latex_mask(rf"$\times\ 10^{{{k}}}$", TEXT_SIZE) for k in range(1, 9)]
+        shadows = [
+            np.clip(2 * cv2.GaussianBlur(np.pad(m, SHADOW), (0, 0), SHADOW / 2), 0, 1)
+            for m in masks
+        ]
+        text_bgr = np.array(hex_to_bgr(TEXT), np.float32)
 
-        def ridge(sigma):
-            return torch.clamp((sigma - lo) / (hi - lo), 0, 1) ** 2.0
+        u = np.arange(WIDTH, dtype=np.float32) - (WIDTH - 1) / 2
+        v = (HEIGHT - 1) / 2 - np.arange(HEIGHT, dtype=np.float32)
+        uu, vv = np.meshgrid(u, v)
+        background = np.array(hex_to_bgr(BACKGROUND), np.float32)
+
+        def view(seconds):
+            k = zoom_progress(seconds)
+            px = START_PX * scale_end**k
+            angle = angle0 + turn * k
+            centre = start_centre * (px / START_PX) ** 2  # relative to the target
+            return px, angle, centre
+
+        def geometry(d):
+            """Per mip level: bounding box, log ρ and θ/Δ of each pixel, blend weight."""
+            wx = uu + np.float32(d.real)
+            wy = vv + np.float32(d.imag)
+            rho = np.maximum(np.hypot(wx, wy), np.float32(1e-3))
+            log_rho = np.log(rho) / np.float32(step)
+            cols = np.arctan2(wy, wx) / np.float32(step)
+            level = np.clip(np.log2(np.float32(rho_star) / rho), 0, LEVELS)
+            cx, cy = (WIDTH - 1) / 2 - d.real, (HEIGHT - 1) / 2 + d.imag
+            out = []
+            for lev in range(LEVELS + 1):
+                half = rho_star / 2 ** (lev - 1) + 2 if lev else 1e9
+                y0, y1 = int(max(cy - half, 0)), int(min(cy + half + 1, HEIGHT))
+                x0, x1 = int(max(cx - half, 0)), int(min(cx + half + 1, WIDTH))
+                if y0 >= y1 or x0 >= x1:
+                    break
+                box = (slice(y0, y1), slice(x0, x1))
+                weight = np.maximum(0, 1 - np.abs(level[box] - lev))
+                if weight.any():
+                    out.append((lev, box, log_rho[box], cols[box], weight[..., None]))
+            return out
+
+        still = geometry(0j)  # once the start offset is under 1/100 px
 
         def render(frame):
-            t = frame / FRAME_COUNT
-            t0 = flow_time(t)
-            fwd, _, _ = ftle(flow, gx, gy, t0, WINDOW)
-            bwd, bx, _ = ftle(flow, gx, gy, t0, -WINDOW)
-            # where the water came from: upper or lower gyre, WINDOW ago
-            side = torch.sigmoid((bx - 0.5 * LENGTH) * 400.0)[..., None]
-            water = top * (1 - side) + low * side
-            rf, rb = ridge(fwd)[..., None], ridge(bwd)[..., None]
-            lines = repel * rf + attract * rb + CORE * white * (rf**4 + rb**4)
-            lines = blur(lines, soft) * rim
-            # dust and drops, carried by the flow since they were born
-            age = torch.remainder(t - dust_birth, 1.0)
-            alive = age < dust_life
-            a = age[alive]
-            lf = dust_life[alive]
-            px, py = flow.advect(
-                dust_x[alive],
-                dust_y[alive],
-                flow_time(dust_birth[alive]),
-                a * PERIODS_PER_LOOP * PERIOD,
+            seconds = frame / (FRAME_COUNT - 1) * DURATION
+            px, angle, centre = view(seconds)
+            d = centre / (px * np.exp(1j * angle))
+            parts = still if abs(d) < 0.01 else geometry(d)
+            row_shift = np.float32((log_r0 - np.log(px)) / step)
+            col_shift = np.float32(angle / step)
+            acc = np.zeros((HEIGHT, WIDTH, 2), np.float32)
+            for lev, box, log_rho, cols, weight in parts:
+                f = np.float32(2.0**lev)
+                mx = ((cols + col_shift) % COLUMNS + 0.5) / f + np.float32(pad - 0.5)
+                my = (row_shift - log_rho + 0.5) / f - np.float32(0.5)
+                sample = cv2.remap(
+                    pyramid[lev],
+                    mx,
+                    my,
+                    cv2.INTER_LINEAR,
+                    borderMode=cv2.BORDER_REPLICATE,
+                )
+                acc[box] += weight * sample
+            # colour: log escape time relative to this frame's far field
+            far = np.interp(
+                row_shift - np.log(FAR_RADIUS) / step, np.arange(rows), floor
             )
-            u = a / lf
-            envelope = (
-                torch.clamp(u / 0.04, 0, 1) * torch.clamp((1 - u) / 0.3, 0, 1) ** 2
-            )
-            d = dust_is_drop[alive][:, None]
-            colour = drop_colour * d + dust_colour * (1 - d)
-            canvas.zero_()
-            splat(
-                canvas,
-                py * WIDTH - 0.5,
-                px * WIDTH - 0.5,
-                (envelope * dust_weight[alive])[:, None] * colour,
-            )
-            light = lines + canvas
-            image = water + light + 0.25 * wide_blur(light, 12.0, 4)
-            image = 1 - torch.exp(-1.6 * image)
-            return image * 255.0
+            outside = acc[..., 1] / np.float32(65535)
+            log_nu = acc[..., 0] * np.float32(LOG_NU_MAX) / np.maximum(acc[..., 1], 1)
+            phase = (np.float32(per_efold) * (log_nu - np.float32(far)) + PHASE) % 1
+            image = lut[(phase * 1023).astype(np.int32)]
+            image *= outside[..., None]
+            image += (1 - outside[..., None]) * interior
+            # magnification counter, cross-fading between powers of ten
+            decades = np.log10(START_PX / px)
+            lo = min(int(np.floor(decades + 1e-6)), len(masks) - 1)
+            frac = smoothstep(np.clip((decades - lo - 0.85) / 0.15, 0, 1))
+            for k, alpha in ((lo, 1 - frac), (lo + 1, frac)):
+                if alpha > 0 and k < len(masks):
+                    blit_mask(
+                        image,
+                        shadows[k],
+                        WIDTH // 2,
+                        TEXT_Y - SHADOW,
+                        background,
+                        0.8 * alpha,
+                        "centre",
+                    )
+                    blit_mask(
+                        image,
+                        masks[k],
+                        WIDTH // 2,
+                        TEXT_Y,
+                        text_bgr,
+                        0.9 * alpha,
+                        "centre",
+                    )
+            return image
 
-        render_frames(settings, render, FRAME_COUNT, parallel=False, rgb=True, hook=HOOK, hook_y=HOOK_Y, hook_colour=HOOK_COLOUR)
-    tag = settings.audio_tag if settings.audio_tag in SOUNDS else STYLE
-    track = soundtrack(drops, tag, settings.audio_rng)
+    render_frames(settings, render, FRAME_COUNT, hook=HOOK, hook_y=HOOK_Y, hook_colour=HOOK_COLOUR)
+    tag = settings.audio_tag
+    track = soundtrack(
+        scale_end, SOUNDS[tag] if tag in SOUNDS else SOUNDS[STYLE], settings.audio_rng
+    )
     settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 

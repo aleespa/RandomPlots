@@ -1,393 +1,577 @@
 """
-The Lines at the Bottom of a Pool
+Cut a Möbius Strip in Half
 
-Why does sunlight draw a net of bright, wobbling lines on the bottom of a
-swimming pool? The water barely moves, yet the light gathers into lines many
-times brighter than the floor around them.
+What happens if you cut a Möbius strip down the middle? You might expect two
+strips. You get one: a single loop, twice as long, as the light running along
+it shows by needing two laps to get round.
 
-Every ripple is a weak lens. Where the surface bulges, it bends the rays
-together; where it dips, it spreads them apart. Deep enough down, neighbouring
-rays cross, and where they cross the light piles up. These folds of light are
-called caustics.
+A Möbius strip has only one side and only one edge, so the cut never really
+divides it. Cut it a third of the way in instead and the scissors go round
+twice before they meet their starting point. Now there are two pieces: a thin
+Möbius strip from the middle (gold), and a loop twice as long (violet), and the
+two are linked together, impossible to pull apart.
 
-The top panel cuts through the pool from the side: watch the rays bend and
-fold into bright points on the floor. Below, the floor from above, where every
-fold becomes one of the lines.
+Every cut plays a glassy bell as it travels; when the light runs along the new
+loops, the bells climb with it.
 
-Each time a fold lands on the floor in the side view, a piano note sounds, low
-on the left, high on the right.
-
-Made with Python & PyTorch. Sound synthesized in NumPy.
-#caustics #optics #mathart #generativeart #randomplots
+Made with Python, NumPy, Numba & OpenCV. Sound synthesized in NumPy.
+#mobiusstrip #topology #mathart #generativeart #randomplots
 """
 
 import gc
 
+import cv2
 import numpy as np
-import torch
-from loguru import logger
+from numba import njit
 
 from common import audio
-from common.gpu import blur, gaussian_kernel, select_device, splat
 from common.image_processing import ImageProcessingSettings
-from common.music import PROGRESSIONS, STYLES, Scale
+from common.music import STYLES, Scale
 from common.video import (
     FPS,
     HEIGHT,
     WIDTH,
     blit_mask,
     frame_count,
+    hex_to_bgr,
     latex_mask,
-    palette_lut,
     render_frames,
+    smoothstep,
 )
 
-# Opening line over the first 3 s, drawn by render_frames.
-HOOK = 'Why do pool floors have these lines?'
-HOOK_Y = 300  # placed by hand
-HOOK_COLOUR = "#f4f0e7"
-
-DURATION = 15.0  # seconds; every wave completes a whole number of periods
+DURATION = 15.0  # seconds
 FRAME_COUNT = frame_count(DURATION)
+TAU = 2.0 * np.pi
 
-# --- The waves ------------------------------------------------------------------------
-WAVES = 18  # plane-wave components of the surface
-CYCLES = (5, 15)  # each wave's whole periods per loop, drawn from this range
-SPEED = 125.0  # px/s: shallow water, every wave travels at the same speed
-STRENGTH = 1.1  # rms of the focusing (d Delta_x / dx); folds appear where it reaches -1
+# The strip: M(u, v) = ((R + W v cos u/2) cos u, (R + W v cos u/2) sin u, W v sin u/2).
+R, W = 1.0, 0.42
+NU = 720  # samples round the strip (u in [0, 2 pi])
+ROWS = np.array([0.0, 0.035, 0.1, 0.25, 0.5, 0.75, 0.9, 0.965, 1.0])  # across a piece
+NF = len(ROWS)
+THIRD = 1.0 / 3.0
+RAMP = 0.55  # radians behind the spark over which a cut opens
+GAP_CUT, GAP_OPEN = 0.045, 0.11  # half-gap of a cut (in v) while cutting / once open
 
-# --- Layout ---------------------------------------------------------------------------
-SIDE_TOP, SIDE_BOTTOM = 150, 662  # px: the side-view panel
-SURFACE_Y, FLOOR_Y = 250, 630  # px: still water level and the floor, side view
-SURFACE_LIFT = (
-    20.0  # px: drawn wave height (exaggerated; the optics use the true slope)
-)
-FLOOR_TOP = 700  # px: the top-down view of the floor starts here
-SLICE_Y = 1310  # px: the floor row the side view cuts through
-PAD = 170  # px: photons start this far outside the floor so its edges fill in
-PHOTON_STEP = 0.5  # px between photons (before jitter)
-RAY_STEP = 9.0  # px between side-view rays
-TILE = 135  # px: pool tiles on the floor
+# Timeline (seconds).
+CUT1 = (0.15, 3.0)
+OPEN1 = (3.0, 3.8)
+PAINT1 = (3.4, 6.3)
+SWAP = (6.7, 7.2)  # cross-fade to a fresh strip
+CUT2 = (7.4, 11.3)
+OPEN2 = (11.3, 12.0)
+PAINT2 = (11.6, 14.0)
+FADE = 0.35
 
-# --- Look -----------------------------------------------------------------------------
-BACKGROUND = "#03070d"
-WATER = "#06182a"  # side-view water tint
-SUN = "#ffcf7a"  # light above the surface
-LIGHT = ["#03070d", "#0a2a40", "#136f8a", "#4fd0e0", "#d8f8ff", "#ffffff"]
-FLOOR_GAIN = 0.20  # tone map: brightness = 1 - exp(-gain * light)
-SIDE_GAIN = 0.55  # the drawn rays
-GLOW_GAIN = 0.075  # the dense rays: light in the water
-LINE_ALPHA = 0.5
-STRIP = 8  # px: the floor's light under the side view
-BLOOM = 0.55
-TEXT = "#cfe9f0"
+# Camera and frame.
+DISTANCE = 6.0
+ELEVATION = np.radians(38.0)
+AZIMUTH0 = np.radians(-60.0)
+ORBIT = np.radians(110.0)  # over the whole video
+SPIN = 0.18  # extra slow roll of the strip about its axis, turns per video
+CENTRE = (WIDTH / 2, 940.0)
+SCALE_PX = 515.0  # screen radius of R + W at the target distance
+SS = 2
+CROP = (340, 1540)  # rows of the frame the strip can reach
+TITLE_Y, LABEL_Y, NOTE_Y = 300, 1470, 1520
 
-# --- Sound ----------------------------------------------------------------------------
-STYLE = "felt_piano"  # common.music.STYLES: a piano note for every caustic that lands
-PROGRESSION = "drift"  # I IV I V under it, one chord per quarter of the loop
-SOUND_STEP = 0.004  # s: time grid on which the landings are found
-DEGREES = 11  # scale degrees spread across the screen, left (low) to right (high)
+# Palette (hex, converted to BGR below).
+BACKGROUND = ("#04060d", "#0c1426")
+STRIP = "#2c7f9e"
+EDGE = "#9fe8f5"
+SPARK = "#fff1c9"
+GOLD = "#f2b049"
+VIOLET = "#a66bf0"
+TEXT = "#eef3f8"
+TEXT_DIM = "#9fb2c8"
+LIGHT = np.array([-0.45, 0.55, 0.70])  # world space, from above and to the side
 
 
-def waves(rng):
+def _bgr(colour: str) -> np.ndarray:
+    return np.array(hex_to_bgr(colour), np.float32)
+
+
+def _ease(x):
+    """Half linear, half smoothstep: starts moving at once, still lands gently."""
+    x = np.clip(x, 0.0, 1.0)
+    return 0.5 * x + 0.5 * smoothstep(x)
+
+
+def _ramp(sec, span):
+    return float(smoothstep((sec - span[0]) / (span[1] - span[0])))
+
+
+def mobius(u, v):
+    """Points of the strip; u and v broadcast. M(u + 2 pi, v) = M(u, -v)."""
+    r = R + W * v * np.cos(u / 2)
+    return np.stack((r * np.cos(u), r * np.sin(u), W * v * np.sin(u / 2)), -1)
+
+
+@njit(nogil=True, cache=True, fastmath=True)
+def _raster(sx, sy, sz, col, tris, image, zbuf):
+    """z-buffered triangles, colours interpolated (Gouraud) at pixel centres."""
+    h, w = zbuf.shape
+    for t in range(tris.shape[0]):
+        a, b, c = tris[t, 0], tris[t, 1], tris[t, 2]
+        x0, y0, x1, y1, x2, y2 = sx[a], sy[a], sx[b], sy[b], sx[c], sy[c]
+        area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
+        if abs(area) < 1e-9:
+            continue
+        inv = 1.0 / area
+        xa = max(int(np.floor(min(x0, min(x1, x2)))), 0)
+        xb = min(int(np.ceil(max(x0, max(x1, x2)))), w - 1)
+        ya = max(int(np.floor(min(y0, min(y1, y2)))), 0)
+        yb = min(int(np.ceil(max(y0, max(y1, y2)))), h - 1)
+        for py in range(ya, yb + 1):
+            fy = py + 0.5
+            for px in range(xa, xb + 1):
+                fx = px + 0.5
+                w0 = ((x1 - fx) * (y2 - fy) - (x2 - fx) * (y1 - fy)) * inv
+                w1 = ((x2 - fx) * (y0 - fy) - (x0 - fx) * (y2 - fy)) * inv
+                w2 = 1.0 - w0 - w1
+                if w0 < -1e-6 or w1 < -1e-6 or w2 < -1e-6:
+                    continue
+                z = w0 * sz[a] + w1 * sz[b] + w2 * sz[c]
+                if z < zbuf[py, px]:
+                    zbuf[py, px] = z
+                    for k in range(3):
+                        image[py, px, k] = (
+                            w0 * col[a, k] + w1 * col[b, k] + w2 * col[c, k]
+                        )
+
+
+def _grid_tris(pieces: int) -> np.ndarray:
+    idx = np.arange((NU + 1) * NF).reshape(NU + 1, NF)
+    a, b = idx[:-1, :-1].ravel(), idx[1:, :-1].ravel()
+    c, d = idx[1:, 1:].ravel(), idx[:-1, 1:].ravel()
+    one = np.concatenate((np.stack((a, b, c), 1), np.stack((a, c, d), 1)))
+    offset = np.arange(pieces)[:, None, None] * (NU + 1) * NF
+    return (one[None] + offset).reshape(-1, 3).astype(np.int32)
+
+
+def _comet(d):
+    """Brightness of a travelling light at distance d behind its head (d < 0: ahead)."""
+    ahead = np.exp(-((np.minimum(d, 0.0) / 0.12) ** 2))
+    behind = np.exp(-np.maximum(d, 0.0) / 0.8)
+    return np.where(d < 0, ahead, behind)
+
+
+class Scene:
+    """Which pieces exist at a given second, their colours, and the spark."""
+
+    def __init__(self):
+        self.u = np.linspace(0.0, TAU, NU + 1)
+        self.strip, self.edge = _bgr(STRIP), _bgr(EDGE)
+        self.gold, self.violet = _bgr(GOLD), _bgr(VIOLET)
+
+    def cut_progress(self, sec, act):
+        span, total = (CUT1, TAU) if act == 1 else (CUT2, 2 * TAU)
+        x = (sec - span[0]) / (span[1] - span[0])
+        return (total + RAMP) * float(_ease(x)), total
+
+    def pieces(self, sec, act):
+        """
+        A list of (lo, hi, lo_edge, hi_edge, base, glow): v-bounds per u, edge
+        strengths per u, a base colour and an added glow per u (NU + 1, 3).
+        """
+        u = self.u
+        p, total = self.cut_progress(sec, act)
+        if act == 1:
+            gap = GAP_CUT + (GAP_OPEN - GAP_CUT) * _ramp(sec, OPEN1)
+            g = gap * smoothstep((p - u) / RAMP)
+            cut = smoothstep(g / GAP_CUT)
+            head = (2 * TAU + 0.35) * float(
+                _ease((sec - PAINT1[0]) / (PAINT1[1] - PAINT1[0]))
+            )
+            on = 1.0 if sec > PAINT1[0] else 0.0
+            fade = 1.0 - _ramp(sec, (PAINT1[1] - 0.2, PAINT1[1] + 0.5))
+            out = []
+            for s, lo, hi, le, he in (
+                (u, g, np.ones_like(u), cut, 0.5 + 0 * u),
+                (u + TAU, -np.ones_like(u), -g, 0.5 + 0 * u, cut),
+            ):
+                d = head - s
+                paint = on * smoothstep(d / 0.3)
+                base = self.strip + paint[:, None] * (self.gold - self.strip)
+                glow = (on * fade * _comet(d))[:, None] * (_bgr(SPARK) * 0.75)
+                out.append((lo, hi, le, he, base, glow))
+            return out
+        gap = GAP_CUT + (GAP_OPEN - GAP_CUT) * _ramp(sec, OPEN2)
+        gp = gap * smoothstep((p - u) / RAMP)
+        gm = gap * smoothstep((p - TAU - u) / RAMP)
+        cp, cm = smoothstep(gp / GAP_CUT), smoothstep(gm / GAP_CUT)
+        x = float(_ease((sec - PAINT2[0]) / (PAINT2[1] - PAINT2[0])))
+        on = 1.0 if sec > PAINT2[0] else 0.0
+        fade = 1.0 - _ramp(sec, (PAINT2[1] - 0.2, PAINT2[1] + 0.5))
+        band_head, core_head = (2 * TAU + 0.35) * x, (TAU + 0.35) * x
+        one = np.ones_like(u)
+        out = []
+        for s, head, colour, lo, hi, le, he in (
+            (u, band_head, self.violet, THIRD + gp, one, cp, 0.5 * one),
+            (u, core_head, self.gold, -THIRD + gm, THIRD - gp, cm, cp),
+            (u + TAU, band_head, self.violet, -one, -THIRD - gm, 0.5 * one, cm),
+        ):
+            d = head - s
+            paint = on * smoothstep(d / 0.3)
+            base = self.strip + paint[:, None] * (colour - self.strip)
+            glow = (on * fade * _comet(d))[:, None] * (_bgr(SPARK) * 0.75)
+            out.append((lo, hi, le, he, base, glow))
+        return out
+
+    def spark(self, sec, act):
+        """World position and brightness of the cutting point, or None."""
+        p, total = self.cut_progress(sec, act)
+        if p <= 0 or p >= total:
+            return None
+        if act == 1:
+            u, v = p, 0.0
+        else:
+            u, v = (p, THIRD) if p < TAU else (p - TAU, -THIRD)
+        fade = min(1.0, p / 0.3, (total - p) / 0.3)
+        return mobius(np.array(u), np.array(v)), fade
+
+
+class Renderer:
+    def __init__(self):
+        self.scene = Scene()
+        self.tris = {2: _grid_tris(2), 3: _grid_tris(3)}
+        self.light = LIGHT / np.linalg.norm(LIGHT)
+        self.focal = SCALE_PX * DISTANCE / (R + W)
+
+        # Background: dark navy, a soft glow behind the strip.
+        ys, xs = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
+        r2 = ((xs - CENTRE[0]) / WIDTH) ** 2 + ((ys - CENTRE[1]) / WIDTH) ** 2
+        glow = np.exp(-r2 / 0.18)[..., None]
+        lo, hi = _bgr(BACKGROUND[0]), _bgr(BACKGROUND[1])
+        self.background = (lo + (hi - lo) * glow).astype(np.float32)
+        crop = self.background[CROP[0] : CROP[1]]
+        self.crop_ss = cv2.resize(
+            crop, (WIDTH * SS, (CROP[1] - CROP[0]) * SS), interpolation=cv2.INTER_LINEAR
+        )
+        k = np.arange(-60, 61, dtype=np.float32)
+        self.sprite = (
+            0.8 * np.exp(-(k[:, None] ** 2 + k[None] ** 2) / (2 * 14.0**2))
+            + 1.2 * np.exp(-(k[:, None] ** 2 + k[None] ** 2) / (2 * 3.5**2))
+        )[..., None]
+
+        size = 58
+        self.texts = {
+            "title1": latex_mask(
+                r"$\mathrm{Cut\ a\ M\ddot{o}bius\ strip\ down\ the\ middle}$", size
+            ),
+            "label1": latex_mask(r"$\mathrm{one\ loop{,}\ twice\ as\ long}$", 58),
+            "title2": latex_mask(
+                r"$\mathrm{Now\ cut\ it\ a\ third\ of\ the\ way\ in}$", size
+            ),
+            "note2": latex_mask(r"$\mathrm{the\ scissors\ go\ round\ twice}$", 40),
+            "label2": latex_mask(r"$\mathrm{two\ loops{,}\ linked\ together}$", 58),
+        }
+
+        # Compile the rasterizer once here, not in every worker at once.
+        image = np.zeros((4, 4, 3), np.float32)
+        zbuf = np.full((4, 4), np.inf, np.float32)
+        tri = np.array([[0, 1, 2]], np.int32)
+        pts = np.array([0.0, 3.0, 0.0], np.float32)
+        _raster(
+            pts, pts[::-1].copy(), pts, np.ones((3, 3), np.float32), tri, image, zbuf
+        )
+
+    @staticmethod
+    def camera(sec):
+        az = AZIMUTH0 + ORBIT * sec / DURATION
+        eye = DISTANCE * np.array(
+            [
+                np.cos(ELEVATION) * np.cos(az),
+                np.cos(ELEVATION) * np.sin(az),
+                np.sin(ELEVATION),
+            ]
+        )
+        forward = -eye / np.linalg.norm(eye)
+        right = np.cross(forward, [0.0, 0.0, 1.0])
+        right /= np.linalg.norm(right)
+        up = np.cross(right, forward)
+        return eye, forward, right, up
+
+    def project(self, p, sec):
+        eye, forward, right, up = self.camera(sec)
+        q = p - eye
+        zc = q @ forward
+        sx = (CENTRE[0] + self.focal * (q @ right) / zc) * SS
+        sy = (CENTRE[1] - CROP[0] - self.focal * (q @ up) / zc) * SS
+        return sx, sy, zc, eye
+
+    @staticmethod
+    def roll(p, sec):
+        """The strip turns slowly in its own plane (about z)."""
+        a = TAU * SPIN * sec / DURATION
+        c, s = np.cos(a), np.sin(a)
+        x, y = p[..., 0], p[..., 1]
+        return np.stack((c * x - s * y, s * x + c * y, p[..., 2]), -1)
+
+    def strip_image(self, sec, act):
+        """The strip alone, on the background crop, plus the frame's z-buffer."""
+        pieces = self.scene.pieces(sec, act)
+        u = self.scene.u
+        pts, cols = [], []
+        for lo, hi, le, he, base, glow in pieces:
+            v = lo[:, None] + (hi - lo)[:, None] * ROWS[None, :]
+            p = self.roll(mobius(u[:, None], v), sec)  # (NU + 1, NF, 3)
+            pu = np.gradient(p, axis=0)
+            pv = np.gradient(p, axis=1)
+            n = np.cross(pu, pv)
+            n /= np.linalg.norm(n, axis=-1, keepdims=True) + 1e-12
+            edge = np.zeros((NU + 1, NF))
+            edge[:, 0], edge[:, -1] = le, he
+            pts.append(p)
+            cols.append((n, base, glow, edge))
+        eye = self.camera(sec)[0]
+        image = self.crop_ss.copy()
+        zbuf = np.full(image.shape[:2], np.inf, np.float32)
+        allp = np.concatenate([p.reshape(-1, 3) for p in pts])
+        colours = []
+        for p, (n, base, glow, edge) in zip(pts, cols):
+            view = eye - p
+            view /= np.linalg.norm(view, axis=-1, keepdims=True)
+            facing = np.sum(n * view, -1, keepdims=True)
+            n = np.where(facing < 0, -n, n)
+            diffuse = np.clip(n @ self.light, 0, None)[..., None]
+            half = self.light + view
+            half /= np.linalg.norm(half, axis=-1, keepdims=True)
+            spec = np.clip(np.sum(n * half, -1), 0, None)[..., None] ** 40
+            rim = (1 - np.abs(np.sum(n * view, -1)))[..., None] ** 3
+            body = base[:, None, :]
+            c = body * (0.2 + 0.75 * diffuse) + 0.4 * rim * body + 85.0 * spec
+            c += glow[:, None, :]
+            edge_col = 0.5 * body + 0.6 * self.scene.edge
+            c += edge[..., None] * edge_col
+            colours.append(c.reshape(-1, 3))
+        sx, sy, sz, _ = self.project(allp, sec)
+        _raster(
+            sx.astype(np.float32),
+            sy.astype(np.float32),
+            sz.astype(np.float32),
+            np.concatenate(colours).astype(np.float32),
+            self.tris[len(pieces)],
+            image,
+            zbuf,
+        )
+        small = cv2.resize(
+            image, (WIDTH, CROP[1] - CROP[0]), interpolation=cv2.INTER_AREA
+        )
+        return small, zbuf
+
+    def add_spark(self, frame, zbuf, sec, act):
+        spark = self.scene.spark(sec, act)
+        if spark is None:
+            return
+        p, fade = spark
+        p = self.roll(p, sec)
+        sx, sy, sz, _ = self.project(p[None], sec)
+        x, y = int(round(sx[0])), int(round(sy[0]))
+        if not (0 <= x < zbuf.shape[1] and 0 <= y < zbuf.shape[0]):
+            return
+        hidden = zbuf[y, x] < sz[0] - 0.02
+        gain = fade * (0.3 if hidden else 1.0)
+        cx, cy = x // SS, y // SS + CROP[0]
+        h = self.sprite.shape[0] // 2
+        y0, y1 = max(cy - h, 0), min(cy + h + 1, HEIGHT)
+        x0, x1 = max(cx - h, 0), min(cx + h + 1, WIDTH)
+        patch = self.sprite[y0 - cy + h : y1 - cy + h, x0 - cx + h : x1 - cx + h]
+        frame[y0:y1, x0:x1] += gain * 255.0 * patch * (_bgr(SPARK) / 255.0)
+
+    def scene_frame(self, sec, act):
+        frame = self.background.copy()
+        strip, zbuf = self.strip_image(sec, act)
+        frame[CROP[0] : CROP[1]] = strip
+        self.add_spark(frame, zbuf, sec, act)
+        return frame
+
+    def text(self, frame, sec):
+        def alpha(start, end, fade=0.3):
+            return float(
+                smoothstep((sec - start) / fade) * smoothstep((end - sec) / fade)
+            )
+
+        t, d = _bgr(TEXT), _bgr(TEXT_DIM)
+        blits = (
+            ("title1", TITLE_Y, t, alpha(-1.0, SWAP[0] + 0.25)),
+            (
+                "label1",
+                LABEL_Y,
+                _bgr(GOLD) * 0.4 + t * 0.6,
+                alpha(PAINT1[0] + 0.4, SWAP[0] + 0.25),
+            ),
+            ("title2", TITLE_Y, t, alpha(SWAP[1] - 0.25, DURATION + 1)),
+            ("note2", NOTE_Y - 40, d, alpha(CUT2[0] + 1.2, CUT2[1] + 0.2)),
+            ("label2", LABEL_Y, t, alpha(PAINT2[0] + 0.3, DURATION + 1)),
+        )
+        for key, y, colour, a in blits:
+            if a > 0:
+                blit_mask(frame, self.texts[key], WIDTH // 2, y, colour, a, "centre")
+
+    def frame(self, sec):
+        if sec < SWAP[0]:
+            frame = self.scene_frame(sec, 1)
+        elif sec > SWAP[1]:
+            frame = self.scene_frame(sec, 2)
+        else:
+            w = float(smoothstep((sec - SWAP[0]) / (SWAP[1] - SWAP[0])))
+            frame = (1 - w) * self.scene_frame(sec, 1) + w * self.scene_frame(sec, 2)
+
+        # Bloom on everything brighter than the background.
+        lit = np.clip(frame - self.background, 0, None)
+        small = cv2.resize(lit, (WIDTH // 4, HEIGHT // 4), interpolation=cv2.INTER_AREA)
+        small = cv2.GaussianBlur(small, (0, 0), 7.0)
+        frame += 0.45 * cv2.resize(small, (WIDTH, HEIGHT))
+
+        self.text(frame, sec)
+        out = float(smoothstep((DURATION - sec) / FADE))
+        if out < 1:
+            frame = self.background + out * (frame - self.background)
+        return frame
+
+
+# ------------------------------------------------------------------- the sound
+STYLE = "music_box"  # bells in lydian over a quiet choir
+
+
+def _when(f, span, levels):
+    """First second in `span` at which f(sec) reaches each level (from the closed forms)."""
+    secs = np.linspace(span[0] - 0.2, span[1] + 0.6, 6000)
+    values = np.array([f(s) for s in secs])
+    return [float(secs[np.argmax(values >= max(level, 1e-3))]) for level in levels]
+
+
+def _pan(u, v, sec):
+    """Stereo position of the strip point M(u, v): where it is on screen."""
+    p = Renderer.roll(mobius(np.array(u), np.array(v)), sec)
+    eye, forward, right, _ = Renderer.camera(sec)
+    q = p - eye
+    x = (q @ right) / (q @ forward) * SCALE_PX * DISTANCE / (R + W)
+    return float(np.clip(0.75 * x / (WIDTH / 2), -0.8, 0.8))
+
+
+def soundtrack(rng: np.random.Generator) -> np.ndarray:
     """
-    Wave vectors k (px⁻¹), angular frequencies ω (rad/s), phases and floor
-    displacement amplitudes d (px), drawn once. ω = 2π n / DURATION for whole n,
-    so the loop closes; |k| = ω / SPEED (shallow water: one speed for all).
-    The amplitudes follow a falling spectrum and are scaled so the rms of the
-    focusing term d|k| over all waves is STRENGTH.
+    Music box: one glassy bell per eighth of a turn of each cut, panned to where
+    the spark is on screen. The midline cut climbs a scale once and lands on a
+    fifth when it meets itself; the light then climbs nine notes over its two
+    laps. The third-cut repeats its eight-note figure an octave higher on its
+    second lap (the scissors go round twice), and when the two new loops light
+    up, the long band climbs low while the Möbius core climbs high, ending on
+    the home chord. Underneath, a quiet choir holds I, then vi, II, I.
     """
-    cycles = rng.integers(CYCLES[0], CYCLES[1] + 1, WAVES)
-    omega = 2.0 * np.pi * cycles / DURATION
-    wavenumber = omega / SPEED
-    angle = rng.uniform(0.0, 2.0 * np.pi, WAVES)
-    k = wavenumber[:, None] * np.stack([np.cos(angle), np.sin(angle)], axis=1)
-    phase = rng.uniform(0.0, 2.0 * np.pi, WAVES)
-    focus = rng.uniform(0.5, 1.0, WAVES) * (cycles / CYCLES[0]) ** -0.6
-    focus *= STRENGTH / np.sqrt(0.5 * np.sum(focus**2))
-    amplitude = focus / wavenumber  # px of floor displacement
-    return k, omega, phase, amplitude
+    style = STYLES[STYLE]
+    scale = Scale(int(rng.choice(style.roots)), style.mode)
+    hz = lambda note: float(audio.midi_to_hz(note))
+    scene = Scene()
+    track = audio.silence(DURATION)
+    kw = dict(circular=False)
 
+    def ring(degree, octave, velocity, when, pan, length=3.0):
+        bell = style.voice(scale.hz(degree, octave), velocity, length)
+        audio.add(track, audio.pan(bell, pan), when, **kw)
 
-def tiles():
-    """Floor albedo: pale tiles with darker grout lines, (H, W) in [0, 1]."""
-    y, x = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
-    gx = np.abs(((x - WIDTH / 2) / TILE + 0.5) % 1.0 - 0.5) * TILE
-    gy = np.abs(((y - SLICE_Y) / TILE + 0.5) % 1.0 - 0.5) * TILE
-    grout = np.exp(-0.5 * (np.minimum(gx, gy) / 1.6) ** 2)
-    return 1.0 - 0.45 * grout
+    def head_pan(s, sec):
+        return _pan(s % TAU, 0.6 if s % (2 * TAU) < TAU else -0.6, sec)
 
+    # Act 1: the midline cut, an eighth of a turn per bell, then the meeting.
+    cut = lambda sec: scene.cut_progress(sec, 1)[0]
+    for k, when in enumerate(_when(cut, CUT1, TAU * np.arange(8) / 8)):
+        ring(k, 0, 0.32 + 0.02 * k, when, _pan(k * TAU / 8, 0.0, when))
+    (meet,) = _when(cut, CUT1, [TAU])
+    ring(0, 1, 0.42, meet, 0.0, 4.0)
+    ring(4, 0, 0.36, meet, 0.0, 4.0)
 
-def overlay():
-    """Static text and marks: (H, W, 3) colour premultiplied by alpha, and alpha."""
-    colour = np.zeros((HEIGHT, WIDTH, 3), np.float32)
-    alpha = np.zeros((HEIGHT, WIDTH, 3), np.float32)
-    text = np.array([int(TEXT[i : i + 2], 16) / 255 for i in (1, 3, 5)], np.float32)
-
-    def put(mask, x, y, strength, anchor="left"):
-        blit_mask(colour, mask, x, y, text, strength, anchor)
-        blit_mask(alpha, mask, x, y, (1, 1, 1), strength, anchor)
-
-    put(
-        latex_mask(r"$n_1 \sin\theta_1 = n_2 \sin\theta_2$", 46),
-        WIDTH // 2,
-        52,
-        0.9,
-        "centre",
+    # The light runs two laps of the one long band: nine notes, climbing.
+    span = PAINT1
+    head = lambda sec: (2 * TAU + 0.35) * float(
+        _ease((sec - span[0]) / (span[1] - span[0]))
     )
-    put(latex_mask(r"$\mathrm{from\ the\ side}$", 30), 40, SIDE_TOP + 8, 0.6)
-    put(
-        latex_mask(r"$\mathrm{the\ floor{,}\ from\ above}$", 30),
-        40,
-        FLOOR_TOP + 22,
-        0.6,
-    )
-    # the slice: two short ticks at the floor's edges and a faint line between them
-    alpha[SLICE_Y, :] = 0.10
-    colour[SLICE_Y, :] = 0.10 * text
-    for x0 in (0, WIDTH - 34):
-        alpha[SLICE_Y - 1 : SLICE_Y + 2, x0 : x0 + 34] = 0.8
-        colour[SLICE_Y - 1 : SLICE_Y + 2, x0 : x0 + 34] = 0.8 * text
-    return colour, alpha
+    for k, when in enumerate(_when(head, span, np.pi / 2 * np.arange(9))):
+        ring(k, -1 if k < 4 else 0, 0.3, when, head_pan(k * np.pi / 2, when))
+
+    # Act 2: the third-cut goes round twice: the same figure, an octave up.
+    figure = (0, 2, 4, 6, 7, 6, 4, 2)
+    cut = lambda sec: scene.cut_progress(sec, 2)[0]
+    for k, when in enumerate(_when(cut, CUT2, TAU * np.arange(16) / 8)):
+        v = THIRD if k < 8 else -THIRD
+        ring(figure[k % 8], k // 8 - 1, 0.3, when, _pan(k * TAU / 8, v, when))
+    (meet,) = _when(cut, CUT2, [2 * TAU])
+    ring(5, 0, 0.38, meet, 0.0, 4.0)
+    ring(2, 0, 0.32, meet, 0.0, 4.0)
+
+    # Two loops light up: the long band low, the Möbius core high.
+    span = PAINT2
+    x = lambda sec: float(_ease((sec - span[0]) / (span[1] - span[0])))
+    band = lambda sec: (2 * TAU + 0.35) * x(sec)
+    core = lambda sec: (TAU + 0.35) * x(sec)
+    for k, when in enumerate(_when(band, span, np.pi / 2 * np.arange(9))):
+        ring(k, -1, 0.3, when, head_pan(k * np.pi / 2, when))
+    for k, when in enumerate(_when(core, span, np.pi / 2 * np.arange(1, 5))):
+        ring(4 + k, 1, 0.26, when, _pan(k * np.pi / 2, 0.0, when))
+
+    # The home chord as the painting finishes.
+    end = span[1]
+    for degree, octave in ((0, 0), (4, 0), (0, 1)):
+        ring(degree, octave, 0.4, end, 0.0, 5.0)
+
+    # The bed: a soft choir, I -> vi -> II -> I, and a low string root.
+    for degree, start, stop in (
+        (0, 0.0, SWAP[1]),
+        (5, SWAP[0], CUT2[1]),
+        (1, CUT2[1] - 0.3, end),
+        (0, end - 0.3, DURATION),
+    ):
+        for note in scale.chord(degree, 3, -2):
+            voice = audio.choir(hz(note), stop - start, 0.12, 0.8, 1.2, "u")
+            audio.add(track, voice, start, **kw)
+        low = audio.strings(
+            hz(scale.note(degree, -2)), stop - start, 0.14, 0.8, 1.2, 0.3
+        )
+        audio.add(track, low, start, **kw)
+    return audio.master(style.room(track, rng, circular=False), loop=False)
 
 
 def generate(settings: ImageProcessingSettings = None):
     """
-    Pool caustics: sunlight refracted by a rippling water surface, splatted onto
-    the floor as photons. A seamless 15 s loop rendered on the GPU.
+    Cutting a Möbius strip along its midline, then a third of the way in.
 
-    Surface: η(p, t) = Σ a_j cos(k_j·p − ω_j t + φ_j), WAVES plane waves with
-    ω_j = 2π n_j / DURATION (whole n_j, so the loop closes exactly) and
-    |k_j| = ω_j / SPEED (shallow water is non-dispersive). In the paraxial
-    limit a vertical ray hitting the surface at p is refracted by Snell's law and
-    lands on the floor (depth D) displaced by Δ = D (1 − 1/n) ∇η, so
-    Δ(p, t) = −Σ d_j k̂_j sin(k_j·p − ω_j t + φ_j) with d_j = D(1 − 1/n) a_j |k_j|
-    in px. The rms focusing Σ d_j|k_j| is set to STRENGTH, enough for the
-    Jacobian det(I + ∂Δ/∂p) to vanish along curves: the caustics.
+    The strip is M(u, v) = ((R + W v cos u/2) cos u, (R + W v cos u/2) sin u,
+    W v sin u/2) for u in [0, 2 pi], v in [-1, 1]; M(u + 2 pi, v) = M(u, -v) is
+    the half twist. A cut along the curve v = c is drawn as a gap of half-width
+    g(u) = gap * smoothstep((p - u) / RAMP) behind the cut point p(t), so the
+    strip is split into pieces with v-bounds that depend on u, each an
+    (NU + 1) x NF grid.
 
-    Floor (bottom panel): a jittered grid of photons every PHOTON_STEP px over
-    the floor plus PAD, each moved by Δ and splatted bilinearly; the density
-    relative to its mean is the light, tone-mapped 1 − exp(−g·light), lit on
-    a tiled albedo, bloomed and coloured through LIGHT.
-    Side view (top panel): rays every RAY_STEP px along the floor row SLICE_Y,
-    projected onto the vertical plane: from the surface (drawn SURFACE_LIFT px
-    high) to x + f·Δ_x at depth fraction f, splatted as samples one row apart,
-    so the envelopes (the cusps of the caustic in the water) light up by
-    themselves. Everything is a closed form in t, so frames are independent;
-    they render in order on the GPU (parallel=False).
+    Act 1 (midline, v = 0): p runs 0 -> 2 pi. The two pieces v > 0 and v < 0
+    are one band, parametrised by s in [0, 4 pi) (s = u on the upper piece,
+    s = u + 2 pi on the lower), and a light with a comet tail runs along s from
+    0 to 4 pi, painting it gold: two laps round.
+
+    Act 2 (v = 1/3, which continues as v = -1/3 after one lap): p runs 0 -> 4 pi,
+    and the cut opens at v = +1/3 when p > u and at v = -1/3 when p > u + 2 pi.
+    The pieces are the core |v| < 1/3 (a Möbius strip, painted gold, s = u) and
+    the outer band |v| > 1/3 (one band of length 4 pi, painted violet), linked.
+
+    Every frame is a closed-form function of the time: the grids are lit per
+    vertex (two-sided Lambert, Blinn highlight, rim, bright edges for the
+    strip's single edge and the cut edges), projected through an orbiting
+    perspective camera, rasterized with a z-buffer by a Numba kernel at 2x and
+    downsampled; a spark sprite marks the cut point, a quarter-res bloom and
+    LaTeX labels go on top. The picture uses no randomness; the seed only picks
+    the soundtrack's key and room (`soundtrack`).
     """
     settings = settings or ImageProcessingSettings(1)
-    rng = settings.rng
-    device = select_device()
-    f32 = dict(device=device, dtype=torch.float32)
-
-    k, omega, phase, amplitude = waves(rng)
-    jitter = rng.uniform(-0.5, 0.5, 2).astype(np.float32)  # sub-grid offset only
-    kx, ky = (torch.tensor(k[:, i], **f32) for i in (0, 1))
-    om, ph = torch.tensor(omega, **f32), torch.tensor(phase, **f32)
-    amp = torch.tensor(amplitude, **f32)
-    kn = np.linalg.norm(k, axis=1)
-    lift = torch.tensor(amplitude / kn, **f32)  # ∝ surface height
-    lift *= SURFACE_LIFT / float(lift.sum()) * 2.2
-    ux, uy = kx / torch.tensor(kn, **f32), ky / torch.tensor(kn, **f32)
-
-    # Floor photons: a grid with a fixed, smooth-free random jitter per photon.
-    floor_h = HEIGHT - FLOOR_TOP
-    gx = torch.arange(-PAD, WIDTH + PAD, PHOTON_STEP, **f32)
-    gy = torch.arange(FLOOR_TOP - PAD, HEIGHT + PAD, PHOTON_STEP, **f32)
-    px0 = gx[None, :].expand(len(gy), -1).reshape(-1)
-    py0 = gy[:, None].expand(-1, len(gx)).reshape(-1)
-    gen = torch.Generator(device=device).manual_seed(int(rng.integers(2**31)))
-    px0 = px0 + PHOTON_STEP * (torch.rand(px0.shape, generator=gen, **f32) - 0.5)
-    py0 = py0 + PHOTON_STEP * (torch.rand(py0.shape, generator=gen, **f32) - 0.5)
-    ones = torch.ones(len(px0), 1, **f32)
-    mean_floor = 1.0 / PHOTON_STEP**2
-
-    # Side-view rays along the slice, and depth fractions one row apart.
-    # Dense rays (one per px) light the water; every RAY_STEP-th is also drawn as a line.
-    rx = torch.arange(-PAD, WIDTH + PAD, 1.0, **f32) + float(jitter[0])
-    drawn = (torch.arange(len(rx), device=device) % int(RAY_STEP)) == 0
-    depth = FLOOR_Y - SURFACE_Y
-    frac = (torch.arange(0, depth + 40, 1.0, **f32) + 0.5 + float(jitter[1])) / depth
-    side_ones = torch.ones(len(rx) * len(frac), 1, **f32)
-    line_ones = drawn[None, :].expand(len(frac), -1).reshape(-1, 1).float()
-    lines = torch.zeros(HEIGHT, WIDTH, 1, **f32)
-    # sunlight above the water: the same rays, vertical, fading in from the top
-    beam_x = (np.arange(-PAD, WIDTH + PAD, int(RAY_STEP)) + float(jitter[0]))[:, None]
-    beams = np.exp(-0.5 * ((np.arange(WIDTH)[None, :] - beam_x) / 0.6) ** 2).sum(0)
-    rise = np.clip((np.arange(HEIGHT) - SIDE_TOP) / (SURFACE_Y - SIDE_TOP), 0, 1)
-    sunbeams = torch.tensor(0.32 * rise[:, None] ** 1.5 * beams[None, :], **f32)
-    fine = gaussian_kernel(0.8, device)
-
-    lut = torch.tensor(palette_lut(LIGHT, 1024), **f32)
-    kernel = gaussian_kernel(7.0, device)
-    albedo = torch.tensor(tiles(), **f32)
-    rows = torch.arange(HEIGHT, **f32)[:, None]
-    cols = torch.arange(WIDTH, **f32)
-    fade_in = ((rows - FLOOR_TOP) / 60.0).clamp(0, 1)  # soft top edge of the floor
-    floor_rows = rows >= FLOOR_TOP
-    side_rows = (rows >= SIDE_TOP) & (rows < SIDE_BOTTOM)
-    bg = torch.tensor(palette_lut([BACKGROUND, BACKGROUND], 2)[0], **f32)
-    water = torch.tensor(palette_lut([WATER, WATER], 2)[0], **f32)
-    sun = torch.tensor(palette_lut([SUN, SUN], 2)[0], **f32)
-    side_fade = ((rows - SIDE_TOP) / 50.0).clamp(0, 1) * (
-        (SIDE_BOTTOM - rows) / 12.0
-    ).clamp(0, 1)
-    text_colour, text_alpha = (torch.tensor(a, **f32) for a in overlay())
-    canvas = torch.zeros(HEIGHT, WIDTH, 1, **f32)
-    slice_y = torch.tensor(float(SLICE_Y), **f32)
-
-    def displacement(x, y, t):
-        dx, dy = torch.zeros_like(x), torch.zeros_like(x)
-        for j in range(WAVES):  # one wave at a time keeps GPU memory small
-            s = torch.sin(kx[j] * x + ky[j] * y + (ph[j] - om[j] * t))
-            dx.sub_(amp[j] * ux[j] * s)
-            dy.sub_(amp[j] * uy[j] * s)
-        return dx, dy
-
-    def surface(x, t):
-        theta = (
-            kx[:, None] * x[None]
-            + ky[:, None] * slice_y
-            - om[:, None] * t
-            + ph[:, None]
-        )
-        return SURFACE_Y - (lift[:, None] * torch.cos(theta)).sum(0)
-
-    def tone(light, gain):
-        v = 1.0 - torch.exp(-gain * light)
-        return v
+    renderer = Renderer()
 
     def render(frame):
-        t = DURATION * frame / FRAME_COUNT
-        image = bg.expand(HEIGHT, WIDTH, 3).clone()
+        return renderer.frame(frame / (FRAME_COUNT - 1) * DURATION)
 
-        # Floor, from above.
-        canvas.zero_()
-        dx, dy = displacement(px0, py0, t)
-        splat(canvas, px0 + dx, py0 + dy, ones)
-        light = blur(canvas, fine)[..., 0] / mean_floor * albedo
-        v = tone(light, FLOOR_GAIN)
-        v = v + BLOOM * blur(v[..., None], kernel)[..., 0] * 0.6
-        floor = lut[(v.clamp(0, 1) * 1023).long()] * fade_in[..., None]
-        image = torch.where(floor_rows[..., None], floor, image)
-
-        # The slice, from the side.
-        slice_light = v[SLICE_Y]  # the floor's light along the slice, (WIDTH,)
-        canvas.zero_()
-        lines.zero_()
-        sx, _ = displacement(rx, slice_y.expand_as(rx), t)
-        top = surface(rx, t)
-        x = (rx[None, :] + frac[:, None] * sx[None, :]).reshape(-1)
-        y = (top[None, :] + frac[:, None] * (FLOOR_Y - top[None, :])).reshape(-1)
-        keep = (y <= FLOOR_Y + 0.5)[:, None].float()
-        splat(canvas, x, y, side_ones * keep)
-        splat(lines, x, y, line_ones * keep)
-        v = tone(canvas[..., 0], GLOW_GAIN) + LINE_ALPHA * tone(
-            lines[..., 0], SIDE_GAIN
-        )
-        v = v + BLOOM * blur(v[..., None], kernel)[..., 0] * 0.6
-        rays = lut[(v.clamp(0, 1) * 1023).long()]
-        top_px = surface(cols, t)  # surface height per pixel column
-        under = (rows > top_px[None, :]) & (rows <= FLOOR_Y)
-        above = rows <= top_px[None, :]
-        side = bg + 0.0 * rays
-        side = torch.where(under[..., None], water + rays, side)
-        side = torch.where(above[..., None], bg + sun * sunbeams[..., None], side)
-        # the surface line and the floor line
-        line = torch.exp(-0.5 * ((rows - top_px[None, :]) / 1.1) ** 2)
-        floor_line = torch.exp(-0.5 * ((rows - FLOOR_Y) / 1.0) ** 2)
-        side = side + 0.55 * line[..., None] * lut[900] + 0.18 * floor_line[..., None]
-        # under the floor line: the floor's own light along the slice
-        strip = ((rows > FLOOR_Y) & (rows <= FLOOR_Y + STRIP)).float()
-        strip_colour = lut[(slice_light.clamp(0, 1) * 1023).long()]
-        side = torch.where(
-            strip[..., None] > 0, strip_colour[None, :, :].expand(HEIGHT, -1, -1), side
-        )
-        side = bg + (side - bg) * side_fade[..., None]
-        image = torch.where(side_rows[..., None], side, image)
-
-        image = image * (1 - text_alpha) + text_colour
-        return image.clamp(0, 1) * 255.0
-
-    render_frames(settings, render, FRAME_COUNT, parallel=False, rgb=True, hook=HOOK, hook_y=HOOK_Y, hook_colour=HOOK_COLOUR)
-    track = soundtrack(landings(k, omega, phase, amplitude), settings.audio_rng)
-    settings.save_video(fps=FPS, crf=18, audio=track)
+    render_frames(settings, render, FRAME_COUNT)
+    del renderer
     gc.collect()
-
-
-def landings(k, omega, phase, amplitude):
-    """
-    Every moment a caustic lands on the floor in the side view: [(time, x, depth)].
-
-    Along the slice the rays fold where J(x, t) = 1 + ∂Δ_x/∂x reaches zero at the
-    floor; a fan of rays touching the floor is a stretch of x where J < 0 being born.
-    J is evaluated from the same closed form as the frames on a fine (x, t) grid
-    over the loop; a landing is a negative stretch with no negative neighbour at the
-    previous time step (circularly), at its x. `depth` is how far J dips below zero
-    there over the next 0.3 s: how bright that caustic gets.
-    """
-    x = np.arange(0.0, WIDTH, 2.0)
-    times = np.arange(0.0, DURATION, SOUND_STEP)
-    unit = k / np.linalg.norm(k, axis=1)[:, None]
-    # ∂Δ_x/∂x = -Σ d_j û_x,j k_x,j cos(k·p - ωt + φ) on the row SLICE_Y
-    weight = -(amplitude * unit[:, 0] * k[:, 0])[:, None]
-    base = k[:, :1] * x[None, :] + (k[:, 1] * SLICE_Y + phase)[:, None]
-    w = omega[:, None]
-    jac = np.stack([1.0 + (weight * np.cos(base - w * t)).sum(0) for t in times])
-    negative = jac < 0
-    previous = np.roll(negative, 1, axis=0)
-    near = previous | np.roll(previous, 1, axis=1) | np.roll(previous, -1, axis=1)
-    events = []
-    ahead = int(round(0.3 / SOUND_STEP))
-    for i, j in zip(*np.nonzero(negative & ~near)):
-        if j > 0 and negative[i, j - 1]:
-            continue  # only the stretch's left end
-        span = jac[(i + np.arange(ahead)) % len(times), max(j - 15, 0) : j + 15]
-        events.append((float(times[i]), float(x[j]), float(-span.min())))
-    events.sort()
-    logger.info(f"{len(events)} caustic landings in the side view")
-    return events
-
-
-def soundtrack(events, rng):
-    """
-    Felt piano over a quiet string bed, a seamless loop (circular adds and room).
-
-    Every landing (see `landings`) strikes one piano note the moment its fan of rays
-    touches the floor in the side view: the pitch is the landing's x across the
-    screen, DEGREES degrees of the major scale from left (low) to right (high),
-    panned the same way; the velocity grows with how bright the caustic gets.
-    Landings closer than 0.12 s to the previous note are skipped so the line
-    breathes. Under it, strings hold the PROGRESSION, one chord per quarter of the
-    loop, and a low piano root starts each chord.
-    """
-    style = STYLES[STYLE]
-    scale = Scale(int(rng.choice(style.roots)), style.mode)
-    progression = PROGRESSIONS[PROGRESSION]
-    track = audio.silence(DURATION)
-
-    last = -1.0
-    played = 0
-    for when, x, depth in events:
-        if when - last < 0.12:
-            continue
-        last = when
-        degree = int(round((DEGREES - 1) * x / WIDTH)) - 2
-        velocity = round(float(np.clip(0.28 + 0.9 * depth, 0.25, 0.75)) * 20) / 20
-        note = style.voice(scale.hz(degree), velocity)
-        audio.add(track, audio.pan(note, 0.8 * (2 * x / WIDTH - 1)), when)
-        played += 1
-    logger.info(f"{played} piano notes")
-
-    bar = DURATION / len(progression)
-    for i, chord_degree in enumerate(progression):
-        for midi in scale.chord(chord_degree, 3, octave=-1):
-            bed = audio.strings(float(audio.midi_to_hz(midi)), bar, 0.16, 1.2, 1.6, 0.3)
-            audio.add(track, bed, i * bar - 0.3)
-        root = style.bass(scale.hz(chord_degree, octave=-2), 0.35)
-        audio.add(track, root, i * bar)
-    return audio.master(style.room(track, rng))
+    track = soundtrack(settings.audio_rng)
+    settings.save_video(fps=FPS, crf=18, audio=track)
 
 
 if __name__ == "__main__":
