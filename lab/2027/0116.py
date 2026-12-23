@@ -46,6 +46,7 @@ HOOK_Y = 246
 HOOK_COLOUR = "#f4f0e7"
 
 DURATION = 15.0  # seconds, a one-shot
+COVER_SECONDS = 6.43  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 
 # --- The maths -------------------------------------------------------------------------

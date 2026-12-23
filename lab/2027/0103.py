@@ -41,6 +41,7 @@ from common.video import (
 )
 
 DURATION = 15.0
+COVER_SECONDS = 8.57  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 
 HOOK = "A drunk man always gets home\nA drunk bird might not"
@@ -58,7 +59,8 @@ TRAIL_POINTS = 520
 # --- Clock (s): log(1 + n) grows steadily, then eases to a stop at LAND --------------
 EASE = (10.2, 13.0)
 LAND = EASE[1]
-END_IN = (12.6, 13.4)  # the limits fade in
+TITLES_OUT = (4.0, 4.6)  # the two names fade out ...
+END_IN = (4.7, 5.3)  # ... and the limits fade in under the counters, to stay
 FADE_OUT = 0.4  # the last seconds fade to black
 
 ROOTS = (50, 52, 53)  # D3, E3, F3: the soundtrack's key
@@ -435,8 +437,8 @@ def generate(settings: ImageProcessingSettings = None):
         latex_mask(r"$\mathrm{a\ drunk\ bird\ in\ the\ sky}$", 40),
     ]
     limits = [
-        latex_mask(r"$P(\mathrm{home\ eventually}) = 1$", 46),
-        latex_mask(r"$P(\mathrm{home\ eventually}) = 0.34$", 46),
+        latex_mask(r"$\mathrm{the\ man{,}\ eventually\text{:}}\ 100\%$", 46),
+        latex_mask(r"$\mathrm{the\ bird{,}\ eventually\text{:}}\ 34\%$", 46),
     ]
     percent_cache = {}
 
@@ -609,7 +611,9 @@ def generate(settings: ImageProcessingSettings = None):
 
         # Text, emissive (it glows with the rest).
         end = float(smoothstep((s - END_IN[0]) / (END_IN[1] - END_IN[0])))
-        title_alpha = 1 - float(smoothstep((s - 11.6) / 0.8))
+        title_alpha = 1 - float(
+            smoothstep((s - TITLES_OUT[0]) / (TITLES_OUT[1] - TITLES_OUT[0]))
+        )
         for title, (tx, ty), cy, ly, limit, world in zip(
             titles, title_xy, counter_y, limit_y, limits, worlds
         ):

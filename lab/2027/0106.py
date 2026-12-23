@@ -41,6 +41,7 @@ from common.video import (
 )
 
 DURATION = 15.0
+COVER_SECONDS = 5.36  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 
 # Opening line over the first 3 s, drawn by render_frames.

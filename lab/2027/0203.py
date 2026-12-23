@@ -45,6 +45,7 @@ HOOK_Y = 236
 HOOK_COLOUR = "#f4f0e7"
 
 DURATION = 15.0  # seconds, a one-shot
+COVER_SECONDS = 12.86  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 WORKERS = 8  # render threads (other renders share the machine)
 
@@ -65,15 +66,17 @@ GRIDS = 5_472_730_538
 SAMPLES_16 = 40  # solutions of the 16-clue puzzle shown while it cycles
 
 # --- Timeline (s) ----------------------------------------------------------------------
-FILL = (0.2, 3.5)  # the solver fills the 64 empty cells, wave by wave
-SOLVED = 3.75  # the grid flashes: one answer
-CRACK = (4.75, 5.3)  # the clue at REMOVED breaks away
-CYCLE = (5.3, 8.9)  # the grid runs through solutions of the 16 clues
-COUNT_16 = (5.5, 7.9)  # the counter rolls up to ANSWERS_16
-RESTORE = (8.9, 9.4)  # the clue comes back, the grid locks
-PULL = (9.0, 13.9)  # the camera pulls back over a field of grids
-CHECK = (9.5, 13.4)  # the field is checked, board by board
-COUNT_GRIDS = (9.7, 13.2)  # the counter rolls up to GRIDS
+FILL = (0.1, 2.0)  # the solver fills the 64 empty cells, wave by wave
+SOLVED = 2.15  # the grid flashes: one answer
+CRACK = (3.0, 3.5)  # the clue at REMOVED breaks away
+CYCLE = (3.5, 5.7)  # the grid runs through solutions of the 16 clues
+COUNT_16 = (3.6, 5.0)  # the counter rolls up to ANSWERS_16
+RESTORE = (5.7, 6.2)  # the clue comes back, the grid locks
+PULL = (5.8, 12.0)  # the camera pulls back over a field of grids
+CHECK = (6.1, 11.6)  # the field is checked, board by board
+COUNT_GRIDS = (6.2, 11.0)  # the counter rolls up to GRIDS
+BEACON = 7.0  # an amber outline finds the first board again
+NONE, MINIMUM, HOURS = 11.0, 12.0, 12.6  # the closing lines
 END_FADE = 0.4
 
 # --- Text rows (top of each line, px) --------------------------------------------------
@@ -763,7 +766,7 @@ def generate(settings: ImageProcessingSettings = None):
         glint = band[diag] * top_surface
         base += (0.10 * glint)[..., None] * rim
         emit += (0.04 * glint)[..., None] * rim
-        find = float(smoothstep((s - 10.2) / 1.6))
+        find = float(smoothstep((s - BEACON) / 1.6))
         if find > 0:
             base += 0.5 * find * beacon
             emit += 0.7 * find * beacon
@@ -907,12 +910,12 @@ def generate(settings: ImageProcessingSettings = None):
         tone_map(image, bloom, EXPOSURE)
 
         # --- Text (display space) ---
-        put_text(image, texts["17"], Y_17, text_colour, window(s, 0.0, 4.5))
+        put_text(image, texts["17"], Y_17, text_colour, window(s, 0.0, CRACK[0] - 0.25))
         put_text(image, texts["one"], Y_ONE, colours["filled"] * 0.6 + 0.4,
-                 window(s, SOLVED, 4.5))  # fmt: skip
+                 window(s, SOLVED, CRACK[0] - 0.25))  # fmt: skip
         put_text(image, texts["remove"], Y_TOP, text_colour,
-                 window(s, CRACK[0] + 0.1, 8.75))  # fmt: skip
-        a_count = window(s, COUNT_16[0], 8.75)
+                 window(s, CRACK[0] + 0.3, RESTORE[0] - 0.15))  # fmt: skip
+        a_count = window(s, COUNT_16[0], RESTORE[0] - 0.15)
         if a_count > 0:
             u = np.clip((s - COUNT_16[0]) / (COUNT_16[1] - COUNT_16[0]), 0, 1)
             value = round(2 * (ANSWERS_16 / 2) ** float(smoothstep(u)))
@@ -926,11 +929,11 @@ def generate(settings: ImageProcessingSettings = None):
             put_text(image, prepare(big.mask(max(value, 2))), Y_GRIDS,
                      colours["checked"] * 0.5 + 0.5, a_grids)  # fmt: skip
             put_text(image, texts["checked"], Y_CHECKED, text_colour, a_grids)
-        put_text(image, texts["none"], Y_NONE, text_colour, window(s, 11.0, 99, 0.4))
+        put_text(image, texts["none"], Y_NONE, text_colour, window(s, NONE, 99, 0.4))
         put_text(image, texts["min"], Y_MIN, colours["clue"] * 0.6 + 0.4,
-                 window(s, 12.0, 99, 0.4))  # fmt: skip
+                 window(s, MINIMUM, 99, 0.4))  # fmt: skip
         put_text(
-            image, texts["cpu"], Y_CPU, text_colour * 0.8, window(s, 12.6, 99, 0.4)
+            image, texts["cpu"], Y_CPU, text_colour * 0.8, window(s, HOURS, 99, 0.4)
         )
 
         image *= 1 - float(smoothstep((s - (DURATION - END_FADE)) / END_FADE))
@@ -1054,7 +1057,7 @@ def soundtrack(events, rng):
             position=float(np.clip(bx / 3, -0.8, 0.8)),
         )
     for j, degree in enumerate((0, 4, 7, 9)):
-        piano(degree, 12.0 + 0.05 * j, 0.36, octave=-1 if j == 0 else 0, length=4.5)
+        piano(degree, MINIMUM + 0.05 * j, 0.36, octave=-1 if j == 0 else 0, length=4.5)
 
     track = audio.highpass(audio.lowpass(track, 6000.0, **kw), 65.0, **kw)
     track = audio.delay(track, 0.42, feedback=0.3, wet=0.18, **kw)

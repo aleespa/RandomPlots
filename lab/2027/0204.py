@@ -44,6 +44,7 @@ HOOK_Y = 250
 HOOK_COLOUR = "#f4f0e7"
 
 DURATION = 15.0
+COVER_SECONDS = 1.0  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 
 # --- The streets (px, math axes: x right, y up, origin on each street's centre line) ---

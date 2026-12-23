@@ -45,6 +45,7 @@ HOOK_Y = 236
 HOOK_COLOUR = "#f4f0e7"
 
 DURATION = 15.0  # seconds, a one-shot
+COVER_SECONDS = 4.29  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 WORKERS = 6  # modest: other renders share the machine
 
@@ -80,11 +81,12 @@ RING_OUT = (13.4, 15.0)  # the strike fades to a hum
 FADE_OUT = 0.35
 
 # --- Layout (px) ------------------------------------------------------------------
-SCALE = 175.0  # px per unit; each drum's 3x3 box is 525 px
-BOX = int(3 * SCALE)
+SCALE = 175.0  # px per unit; each drum is 525 px across
+PAD = 0.2  # units of margin around each drum, so its rim and glow are never clipped
+BOX = int(round((3 + 2 * PAD) * SCALE))
 CX = 490  # centre column, clear of Instagram's buttons on the right
 BOX_X = CX - BOX // 2
-BOX_Y = {0: 372, 1: 995}  # top of each drum's box
+BOX_Y = {0: 337, 1: 960}  # top of each drum's box (the drum starts PAD lower)
 TOP_TEXT_Y = 236  # payoff and ending lines (hook band)
 MID_Y = 904  # band between the drums: the tone label and the spectrum
 SPEC_Y0, SPEC_Y1 = 950, 986  # spectrum ticks
@@ -142,7 +144,7 @@ def eigenmodes(poly):
 
 def to_pixels(fields):
     """Grid fields (y up) -> (MODES, BOX, BOX) images on the screen box, bicubic."""
-    p = (np.arange(BOX, dtype=np.float32) + 0.5) / SCALE
+    p = (np.arange(BOX, dtype=np.float32) + 0.5) / SCALE - PAD
     map_x = np.broadcast_to(p[None, :] * GRID + 1, (BOX, BOX)).astype(np.float32)
     map_y = np.broadcast_to((3 - p[:, None]) * GRID + 1, (BOX, BOX)).astype(np.float32)
     return np.stack(
@@ -153,7 +155,7 @@ def to_pixels(fields):
 def polygon_mask(poly, factor=4):
     """Anti-aliased coverage of the drum on its screen box, and the rim's distance."""
     big = np.zeros((BOX * factor, BOX * factor), np.uint8)
-    pts = np.c_[poly[:, 0] * SCALE, (3 - poly[:, 1]) * SCALE] * factor
+    pts = np.c_[poly[:, 0] + PAD, 3 - poly[:, 1] + PAD] * SCALE * factor
     cv2.fillPoly(big, [np.round(pts).astype(np.int32)], 255)
     cover = cv2.resize(big, (BOX, BOX), interpolation=cv2.INTER_AREA) / 255.0
     edge = np.zeros((BOX, BOX), np.uint8)
@@ -219,7 +221,7 @@ def generate(settings: ImageProcessingSettings = None):
     Maths: both drums' lowest MODES eigenpairs of the 5-point Laplacian on a grid of
     GRID points per unit aligned with the triangles (on such grids the two discrete
     spectra agree to rounding, ~1e-13, as Moler's demo shows; the log prints both). Each
-    mode is normalised to max |phi| = 1 and bicubically resampled to the 510 px screen
+    mode is normalised to max |phi| = 1 and bicubically resampled to the screen
     box. The membrane is u(x, t) = sum_k A_k(t) cos(2 pi VIS_F1 RATIOS_k t + theta_k)
     phi_k(x), the same A_k, frequencies and phases on both drums (they "sound" alike).
     RATIOS are the true sqrt(lambda_k / lambda_1), from Richardson extrapolation of 64,

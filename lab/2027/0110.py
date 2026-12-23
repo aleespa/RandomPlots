@@ -48,6 +48,7 @@ HOOK_Y = 236
 HOOK_COLOUR = "#eaf6ff"
 
 DURATION = 15.0  # seconds, a one-shot
+COVER_SECONDS = 5.36  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 
 # --- The machine: Marxen & Buntrock's 5-state champion, 1RB1LC_1RC1RB_1RD0LE_1LA1LD_1RZ0LA

@@ -39,6 +39,7 @@ HOOK_Y = 230
 HOOK_COLOUR = "#f4f0e7"
 
 DURATION = 15.0  # seconds
+COVER_SECONDS = 4.0  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 
 # --- Geometry (pixels; x right, y up, origin at the centre of the ellipse) ----------

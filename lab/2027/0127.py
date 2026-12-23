@@ -14,8 +14,8 @@ on the Moon. Observatories still fire laser pulses at it. The echo comes back
 about 2.5 s later and shows the Moon drifting 3.8 cm farther away every year.
 
 Listen: a glass bell rings as the light bounces inside the cube, over a slow
-pad. At the end, every note echoes 2.56 s later, the time light takes to
-reach the Moon and come back.
+pad. When you see the whole panel, every note echoes 2.56 s later, the time light
+takes to reach the Moon and come back.
 
 Made with Python, NumPy & PyTorch. Sound synthesized in NumPy.
 #retroreflector #optics #mathart #generativeart #randomplots
@@ -43,11 +43,12 @@ from common.video import (
 )
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = "Every beam goes back\nexactly where it came from"
+HOOK = "Apollo 11 left this mirror\non the Moon"
 HOOK_Y = 236
 HOOK_COLOUR = "#f2fbff"
 
 DURATION = 15.0  # seconds, a one-shot
+COVER_SECONDS = 1.07  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 
 # --- Geometry (world units: a cube edge is 1) ---------------------------------------
@@ -64,31 +65,31 @@ SOCKET = 0.95  # radius of each round socket (the cube's rim reaches 0.816)
 # (launch time s, tilt from the axis deg, azimuth deg, offset e1, offset e2, colour)
 BEAMS = (
     (
-        -0.9,
+        2.5,
         11.0,
         200.0,
         0.10,
         -0.06,
         (0.25, 1.0, 0.38),
     ),  # 532 nm green, as on the Moon
-    (0.85, 12.0, 320.0, -0.08, 0.09, (1.0, 0.62, 0.16)),
-    (1.95, 10.0, 80.0, 0.04, 0.12, (1.0, 0.28, 0.62)),
+    (3.7, 12.0, 320.0, -0.08, 0.09, (1.0, 0.62, 0.16)),
+    (4.7, 10.0, 80.0, 0.04, 0.12, (1.0, 0.28, 0.62)),
 )
 SPEED = 8.0  # units per second
 S_START = -7.0  # the beams start this far before the entry point
 S_END = 9.0
-SWEEP = (3.4, 9.6)  # s: the beams' directions wander, eased in and out
-SWEEP_TURN = 150.0  # degrees of azimuth each beam travels
+SWEEP = (5.4, 9.7)  # s: the beams' directions wander, eased in and out
+SWEEP_TURN = 110.0  # degrees of azimuth each beam travels
 TILT_SWING = 4.0  # degrees of tilt oscillation during the sweep (max tilt 16)
 RIDE_EVERY = 0.8  # s between pulses riding each beam
-RIDE_FROM = 3.0
+RIDE_FROM = 5.0
 BEAMS_OUT = (9.4, 10.4)  # s: the close-up beams fade
 TRAIL = 0.7  # units: a pulse's glowing tail
 FLASH = 0.16  # s: a bounce glint's decay
 
 # --- The panel on the Moon ----------------------------------------------------------
-PULSES_PER_CUBE = 3
-PULSE_LAUNCH = (8.9, 13.4)  # s
+PULSES_PER_CUBE = (2, 3)  # in the opening view and in the closing one
+PULSE_LAUNCH = ((-1.8, 1.3), (8.9, 13.4))  # s, for each view
 PULSE_TILT, PULSE_AZIMUTH = 6.0, 140.0  # degrees: the direction of the Earth
 PULSE_START, PULSE_END = -34.0, 36.0
 PULSE_SPEED = 30.0
@@ -98,7 +99,8 @@ PULSE_TRAIL = 2.6
 FOCAL = 1900.0  # px
 CX, CY = WIDTH / 2, 900.0
 NEAR = 0.25
-ZOOM_OUT = (9.3, 11.6)  # s
+ZOOM_IN = (1.5, 3.7)  # s: from the whole panel into one cube ...
+ZOOM_OUT = (9.3, 11.3)  # ... and back out
 DIST = (4.3, 3.85, 50.0, 46.0)  # start, end of close-up, start, end of the array view
 TILT = (27.0, 37.0)  # camera's angle from the axis (deg): close-up, array
 AZIMUTH = (-20.0, 40.0)  # camera azimuth (deg) at t = 0 and t = 15: always moving
@@ -120,9 +122,9 @@ GPU_WORKERS = 4
 
 # --- Text (px per em) and its timing (s) --------------------------------------------
 TOP_Y, BOTTOM_Y = 250, 1400
-PART_ONE = (3.25, 9.2)
-PART_TWO_TOP = (11.0, 15.0)
-PART_TWO_BOTTOM = (11.7, 15.0)
+PART_ONE = (3.7, 9.2)
+PART_TWO_TOP = (10.6, 15.0)
+PART_TWO_BOTTOM = (11.3, 15.0)
 
 # --- Sound ------------------------------------------------------------------------------
 ROOT = 62  # D lydian
@@ -174,7 +176,8 @@ def check_beams():
 
 def camera(t):
     """Camera position, right, up, forward and the look-at target at time t."""
-    q = float(smoothstep((t - ZOOM_OUT[0]) / (ZOOM_OUT[1] - ZOOM_OUT[0])))
+    q = 1 - float(smoothstep((t - ZOOM_IN[0]) / (ZOOM_IN[1] - ZOOM_IN[0])))
+    q += float(smoothstep((t - ZOOM_OUT[0]) / (ZOOM_OUT[1] - ZOOM_OUT[0])))
     near = DIST[0] + (DIST[1] - DIST[0]) * min(t / ZOOM_OUT[0], 1.0)
     far = DIST[2] + (DIST[3] - DIST[2]) * max(
         0.0, (t - ZOOM_OUT[1]) / (DURATION - ZOOM_OUT[1])
@@ -195,8 +198,9 @@ def camera(t):
 def generate(settings: ImageProcessingSettings = None):
     """
     A corner cube (three mutually perpendicular mirrors on the planes x = 0, y = 0,
-    z = 0, each a unit square) retro-reflects every beam, then the camera pulls back to
-    a 10 x 10 panel of them, Apollo 11's laser ranging array, with pulses raining in.
+    z = 0, each a unit square) retro-reflects every beam. The camera starts on a 10 x 10
+    panel of them, Apollo 11's laser ranging array, with pulses raining in, dives into
+    one cube to show how it works, and pulls back out.
 
     Optics: reflection in the mirror x = 0 negates d_x; after all three d -> -d. The
     path is closed form: unfold it into the straight line X(s) = m - s u (u the unit
@@ -207,13 +211,13 @@ def generate(settings: ImageProcessingSettings = None):
     aimed at 0.45 (1,1,1)); outgoing and incoming lines are point reflections of each
     other through the apex, so they are parallel and offset by 2 m_perp.
 
-    Time: three coloured beams switch on one after another (a front moving at SPEED,
-    with a pulse at its head) so the first one is already in flight at frame 0 and has
-    come back by 0.7 s; from SWEEP their directions wander (azimuth and tilt eased,
+    Time: ZOOM_IN takes the camera from the panel to the cube, where three coloured beams
+    switch on one after another (a front moving at SPEED, with a pulse at its head);
+    from SWEEP their directions wander (azimuth and tilt eased,
     always valid) with pulses riding them every RIDE_EVERY s. ZOOM_OUT eases the
-    camera's distance in log scale from ~4 to ~35 cube edges while the panel and the
-    other 99 cubes fade in; from PULSE_LAUNCH each cube receives PULSES_PER_CUBE pulses
-    at times from settings.rng (the only use of the picture's rng, with the stars and
+    camera's distance in log scale from ~4 to ~50 cube edges while the panel and the
+    other 99 cubes fade in; in both PULSE_LAUNCH windows each cube receives
+    PULSES_PER_CUBE pulses at times from settings.rng (the only use of the picture's rng, with the stars and
     the pulses' offsets), all from one fixed Earth direction. The camera's azimuth
     turns steadily all the way (frame-0 motion). One-shot, t in [0, 15].
 
@@ -242,8 +246,10 @@ def generate(settings: ImageProcessingSettings = None):
     ij = ij.reshape(-1, 2) - 4
     apexes = GRID * (ij[:, :1] * E1 + ij[:, 1:] * E2)
     n_cubes = len(apexes)
-    cube = np.repeat(np.arange(n_cubes), PULSES_PER_CUBE)
-    pulse_launch = rng.uniform(*PULSE_LAUNCH, len(cube))
+    cube = np.concatenate([np.repeat(np.arange(n_cubes), k) for k in PULSES_PER_CUBE])
+    pulse_launch = np.concatenate(
+        [rng.uniform(*w, n_cubes * k) for w, k in zip(PULSE_LAUNCH, PULSES_PER_CUBE)]
+    )
     radius = 0.13 * np.sqrt(rng.uniform(0, 1, len(cube)))
     angle = rng.uniform(0, 2 * np.pi, len(cube))
     pulse_m = (
@@ -326,9 +332,10 @@ def generate(settings: ImageProcessingSettings = None):
         )
 
     def q_array(t):
-        return float(
-            smoothstep((t - ZOOM_OUT[0] - 0.3) / (ZOOM_OUT[1] - ZOOM_OUT[0] - 0.3))
-        )
+        """How present the panel is: 1 in the wide views, 0 in the close-up."""
+        leave = smoothstep((t - ZOOM_IN[0]) / (ZOOM_IN[1] - ZOOM_IN[0] - 0.3))
+        back = smoothstep((t - ZOOM_OUT[0] - 0.3) / (ZOOM_OUT[1] - ZOOM_OUT[0] - 0.3))
+        return float(1 - leave + back)
 
     def project(points, cam):
         pos, right, up, fwd, _ = cam

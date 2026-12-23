@@ -41,6 +41,10 @@ released 2026-12-07), outside the category rotation. Every Reel from 12-13 on mo
 later (scripts and outputs renamed), keeping its category and skipping the pinned New Year
 special on 12-31 (so 12-30's Reel moved to 2027-01-01), and the last open slot (AI & Machine
 Learning on 03-31) fell off the end.
+On 2026-12-23 the Reels from 12-29 to 02-06 were reviewed. Ten had their picture changed and went
+back to `in progress` until their full video is rendered again (12-29, 01-03, 01-13, 01-20, 01-22,
+01-25, 01-27, 01-30, 02-03 and 02-06); every Reel in that range got a `COVER_SECONDS`.
+The 12-31 soundtrack is chosen (steel pans); it also needs its new video on the posting PC.
 
 Status values: `todo` → `pitched` → `in progress` (picture being iterated) → `video ok`
 (picture approved) → `music ok` (soundtrack chosen) → `posted`. Fill in the title once the
@@ -172,7 +176,7 @@ counts stay balanced.
 | 2026-12-26 | Sat | Fluids & Flow Fields | `lab/2026/1226.py` | The Hidden Walls Inside a Flow | music ok |
 | 2026-12-27 | Sun | Tilings & Geometry | `lab/2026/1227.py` | A Triangle Folds Into a Square | music ok |
 | 2026-12-28 | Mon | Chaos & Attractors | `lab/2026/1228.py` | The Last Circle to Break | music ok |
-| 2026-12-29 | Tue | Graphs & Networks | `lab/2026/1229.py` | Six Degrees of Separation | music ok |
+| 2026-12-29 | Tue | Graphs & Networks | `lab/2026/1229.py` | Six Degrees of Separation | in progress |
 | 2026-12-30 | Wed | Complex Analysis | `lab/2026/1230.py` | Why e^(iπ) = −1 | music ok |
 | 2026-12-31 | Thu | Special: New Year | `lab/2026/1231.py` | 2027 Is Prime | in progress |
 
@@ -182,7 +186,7 @@ counts stay balanced.
 |---|---|---|---|---|---|
 | 2027-01-01 | Fri | Cellular Automata | `lab/2027/0101.py` | A Rule That Copies Anything | music ok |
 | 2027-01-02 | Sat | Curves & Differential Geometry | `lab/2027/0102.py` | The Star Hidden in an Ellipse | music ok |
-| 2027-01-03 | Sun | Probability & Randomness | `lab/2027/0103.py` | A Drunk Man Always Finds His Way Home | music ok |
+| 2027-01-03 | Sun | Probability & Randomness | `lab/2027/0103.py` | A Drunk Man Always Finds His Way Home | in progress |
 | 2027-01-04 | Mon | Topology & Higher Dimensions | `lab/2027/0104.py` | Every Ring Is Linked to Every Other | music ok |
 | 2027-01-05 | Tue | Pattern Formation | `lab/2027/0105.py` | Why No Two Fingerprints Match | music ok |
 | 2027-01-06 | Wed | Optics & Billiards | `lab/2027/0106.py` | The Heart in Your Coffee Cup | music ok |
@@ -192,24 +196,24 @@ counts stay balanced.
 | 2027-01-10 | Sun | Machine Proofs | `lab/2027/0110.py` | It Stops After 47,176,870 Steps | music ok |
 | 2027-01-11 | Mon | Number Theory | `lab/2027/0111.py` | Every Even Number Is Two Primes (Probably) | music ok |
 | 2027-01-12 | Tue | Fluids & Flow Fields | `lab/2027/0112.py` | Every Boat Leaves a 19.47° Wake | music ok |
-| 2027-01-13 | Wed | AI & Machine Learning | `lab/2027/0113.py` | An AI Learned to Add With Five Clocks | music ok |
+| 2027-01-13 | Wed | AI & Machine Learning | `lab/2027/0113.py` | An AI Learned to Add With Five Clocks | in progress |
 | 2027-01-14 | Thu | Tilings & Geometry | `lab/2027/0114.py` | You Can't Stack Oranges Better Than This | music ok |
 | 2027-01-15 | Fri | Chaos & Attractors | `lab/2027/0115.py` | Three Stars Let Go From Rest. One Gets Thrown Out. | music ok |
 | 2027-01-16 | Sat | Machine Proofs | `lab/2027/0116.py` | Every Rubik's Cube Is 20 Moves From Solved | music ok |
 | 2027-01-17 | Sun | Graphs & Networks | `lab/2027/0117.py` | A New Road That Makes Traffic Worse | music ok |
 | 2027-01-18 | Mon | Complex Analysis | `lab/2027/0118.py` | The Reason This Series Breaks Is Imaginary | music ok |
 | 2027-01-19 | Tue | AI & Machine Learning | `lab/2027/0119.py` | An AI Found 512 Cards With No SET | music ok |
-| 2027-01-20 | Wed | Cellular Automata | `lab/2027/0120.py` | Five Cells, 1,103 Generations of Chaos | music ok |
+| 2027-01-20 | Wed | Cellular Automata | `lab/2027/0120.py` | Five Cells, 1,103 Generations of Chaos | in progress |
 | 2027-01-21 | Thu | Curves & Differential Geometry | `lab/2027/0121.py` | The Fastest Way Down Isn't a Straight Line | music ok |
-| 2027-01-22 | Fri | Machine Proofs | `lab/2027/0122.py` | The Proof Is 200 Terabytes Long | music ok |
+| 2027-01-22 | Fri | Machine Proofs | `lab/2027/0122.py` | The Proof Is 200 Terabytes Long | in progress |
 | 2027-01-23 | Sat | Probability & Randomness | `lab/2027/0123.py` | Two of These 23 People Probably Share a Birthday | music ok |
 | 2027-01-24 | Sun | Topology & Higher Dimensions | `lab/2027/0124.py` | This Bottle Has No Inside | music ok |
-| 2027-01-25 | Mon | AI & Machine Learning | `lab/2027/0125.py` | An AI Beat a 56-Year-Old Record by One Multiplication | music ok |
+| 2027-01-25 | Mon | AI & Machine Learning | `lab/2027/0125.py` | An AI Beat a 56-Year-Old Record by One Multiplication | in progress |
 | 2027-01-26 | Tue | Pattern Formation | `lab/2027/0126.py` | Why a Snowflake's Six Arms Match | music ok |
-| 2027-01-27 | Wed | Optics & Billiards | `lab/2027/0127.py` | The Mirror Apollo 11 Left on the Moon | music ok |
+| 2027-01-27 | Wed | Optics & Billiards | `lab/2027/0127.py` | The Mirror Apollo 11 Left on the Moon | in progress |
 | 2027-01-28 | Thu | Machine Proofs | `lab/2027/0128.py` | Four Colours Are Enough for Any Map | music ok |
 | 2027-01-29 | Fri | Fourier & Harmonics | `lab/2027/0129.py` | Every Note Draws Its Own Picture | music ok |
-| 2027-01-30 | Sat | Waves & Quantum | `lab/2027/0130.py` | Can You Hear the Shape of a Drum? | music ok |
+| 2027-01-30 | Sat | Waves & Quantum | `lab/2027/0130.py` | Can You Hear the Shape of a Drum? | in progress |
 | 2027-01-31 | Sun | AI & Machine Learning | `lab/2027/0131.py` | An AI Solved This Olympiad Problem in 19 Seconds | music ok |
 
 ## February 2027
@@ -218,10 +222,10 @@ counts stay balanced.
 |---|---|---|---|---|---|
 | 2027-02-01 | Mon | Fractals | `lab/2027/0201.py` | This Fern Is Four Lines of Maths | music ok |
 | 2027-02-02 | Tue | Number Theory | `lab/2027/0202.py` | 1729 Is Not a Dull Number | music ok |
-| 2027-02-03 | Wed | Machine Proofs | `lab/2027/0203.py` | A Sudoku Needs 17 Clues: 5,472,730,538 Grids Checked | music ok |
+| 2027-02-03 | Wed | Machine Proofs | `lab/2027/0203.py` | A Sudoku Needs 17 Clues: 5,472,730,538 Grids Checked | in progress |
 | 2027-02-04 | Thu | Fluids & Flow Fields | `lab/2027/0204.py` | A Vortex Street Only Survives at 0.281 | music ok |
 | 2027-02-05 | Fri | Tilings & Geometry | `lab/2027/0205.py` | Every Triangle Hides an Equilateral Triangle | music ok |
-| 2027-02-06 | Sat | AI & Machine Learning | `lab/2027/0206.py` | Every AI Image Starts as Pure Noise | music ok |
+| 2027-02-06 | Sat | AI & Machine Learning | `lab/2027/0206.py` | This AI Image Starts as Pure Noise | in progress |
 | 2027-02-07 | Sun | Chaos & Attractors | `lab/2027/0207.py` |  | todo |
 | 2027-02-08 | Mon | Graphs & Networks | `lab/2027/0208.py` |  | todo |
 | 2027-02-09 | Tue | Machine Proofs | `lab/2027/0209.py` |  | todo |

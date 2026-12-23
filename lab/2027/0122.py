@@ -41,11 +41,12 @@ from common.video import (
 )
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = "Can you colour every number\nred or blue?"
+HOOK = "This proof is\n200 terabytes long"
 HOOK_Y = 236
 HOOK_COLOUR = "#fff3e4"
 
 DURATION = 15.0  # seconds, a one-shot
+COVER_SECONDS = 5.36  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 
 # --- The maths ----------------------------------------------------------------------
@@ -83,7 +84,7 @@ APPEAR = 3.95  # 7,825 appears
 RED_TRY = (4.3, 5.85)  # 7,825 made red
 BLUE_TRY = (5.95, 7.5)  # 7,825 made blue
 BOTH = 7.6  # neither: both triangles, the bead flickers
-PROOF = 10.6  # the proof's numbers
+PROOF = 10.0  # the proof's numbers
 FADE_OUT = 0.35  # s to black at the very end
 
 # --- Layout -------------------------------------------------------------------------

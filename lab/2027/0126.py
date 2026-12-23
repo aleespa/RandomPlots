@@ -47,6 +47,7 @@ HOOK_Y = 236
 HOOK_COLOUR = "#f2f7ff"
 
 DURATION = 15.0  # seconds, a one-shot
+COVER_SECONDS = 8.57  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 
 # --- The crystal (Reiter 2005) -------------------------------------------------------

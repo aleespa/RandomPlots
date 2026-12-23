@@ -46,6 +46,7 @@ HOOK_Y = 236
 HOOK_COLOUR = "#f2f6ff"
 
 DURATION = 15.0  # seconds, a one-shot
+COVER_SECONDS = 6.43  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 
 # --- The cap set ------------------------------------------------------------------
