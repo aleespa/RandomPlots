@@ -44,6 +44,7 @@ Learning on 03-31) fell off the end.
 On 2026-12-23 the Reels from 12-29 to 02-06 were reviewed. Ten had their picture changed and went
 back to `in progress` until their full video is rendered again (12-29, 01-03, 01-13, 01-20, 01-22,
 01-25, 01-27, 01-30, 02-03 and 02-06); every Reel in that range got a `COVER_SECONDS`.
+The 12-31 soundtrack is chosen (steel pans); it also needs its new video on the posting PC.
 
 Status values: `todo` → `pitched` → `in progress` (picture being iterated) → `video ok`
 (picture approved) → `music ok` (soundtrack chosen) → `posted`. Fill in the title once the

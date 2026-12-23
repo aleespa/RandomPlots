@@ -17,7 +17,7 @@ Stanisław Ulam in 1963. Why prime numbers favour those lines is still only conj
 Happy New Year!
 
 Listen: each prime in the sieve plays a note as it starts, higher and sooner every time. When
-2027 lights up the horns come in, and every firework cracks as it bursts.
+2027 lights up the steel pans come in, and every firework cracks as it bursts.
 
 Made with Python, NumPy, PyTorch & OpenCV. Sound synthesized in NumPy.
 #ulamspiral #primenumbers #mathart #generativeart #randomplots
@@ -123,9 +123,8 @@ FIREWORK_TRAIL = 12  # samples of each particle's recent path
 GPU_WORKERS = 6
 
 # --- Soundtrack: a festive nu-disco one-shot whose drop lands on the flare of 2027 -----
-STYLE = (
-    "horns"  # "horns" (brass stabs) or "steel" (steel pans); an --audio-only tag wins
-)
+# "steel" (steel pans) or "horns" (brass stabs); an --audio-only tag wins
+STYLE = "steel"
 BPM = 126.0
 ROOT, MODE = 62, "major"  # D major
 CHORDS = (3, 4, 2, 5, 4)  # G, A, F sharp minor, B minor, A: one per bar from the drop
