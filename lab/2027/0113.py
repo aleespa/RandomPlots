@@ -46,6 +46,7 @@ HOOK_Y = 250
 HOOK_COLOUR = "#eaf4ff"
 
 DURATION = 15.0  # seconds, a one-shot
+COVER_SECONDS = 6.43  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 
 # --- The maths (Nanda, Chan, Lieberum, Smith & Steinhardt, ICLR 2023) ---------------
@@ -55,12 +56,11 @@ A, B, D = 47, 85, 101  # 47 + 85 = 132 = 19 (mod 113); 19 + 101 = 120 = 7 (mod 1
 ANSWER_1, ANSWER_2 = (A + B) % P, (A + B + D) % P
 
 # --- Timeline (s) -------------------------------------------------------------------
-GATHER = (0.35, 3.1)  # the jumble pulls into five clocks (staggered per number)
-INTRO = (3.1, 4.6)  # "inside a small AI that learned to add" + the embedding formula
-QUESTION = 4.75  # "47 + 85 = ?"
-SWEEPS = ((A, 5.0, 6.2), (B, 6.6, 8.2), (D, 9.6, 11.0))  # (turn by, start, end)
-SECOND = 9.15  # "19 + 101 = ?"
-END_TEXT = 11.9  # closing lines
+SWEEPS = ((A, 0.1, 2.3), (B, 3.4, 5.6), (D, 8.0, 9.7))  # (turn by, start, end)
+QUESTION = 3.1  # "47 + 85 = ?", once the opening line has gone
+INTRO = (3.4, 6.9)  # "inside a small AI that learned to add"
+SECOND = 7.4  # "19 + 101 = ?"
+END_TEXT = 11.2  # closing lines
 FADE_OUT = 0.4
 
 # --- Layout (px) --------------------------------------------------------------------
@@ -70,7 +70,6 @@ SMALL_X = (138.0, 406.0, 674.0, 942.0)
 BEAD_R, SMALL_BEAD_R, STEM_BEAD_R = 8.0, 2.6, 3.8
 TEXT_Y1, TEXT_Y2 = 240, 314
 WAVE_X0, WAVE_X1, WAVE_Y, WAVE_AMP = 92.0, 988.0, 1440.0, 104.0
-FORMULA_Y = 1572
 
 # --- Look ---------------------------------------------------------------------------
 PALETTE = ("#38e0d0", "#4f8bff", "#9a6bff", "#ff6bb5", "#ffb057", "#38e0d0")
@@ -91,7 +90,13 @@ SUB = 1 << SHIFT
 
 # --- Sound --------------------------------------------------------------------------
 ROOTS = (50, 52, 53)  # D, E or F lydian
-CHORDS = ((0.0, 0), (QUESTION, 1), (8.2, 0), (SECOND, 5), (11.0, 0))  # (s, degree)
+CHORDS = (  # (s, degree)
+    (0.0, 0),
+    (QUESTION, 1),
+    (SWEEPS[1][2], 0),
+    (SECOND, 5),
+    (SWEEPS[2][2], 0),
+)
 
 
 def ease(x):
@@ -191,11 +196,9 @@ def generate(settings: ImageProcessingSettings = None):
     sum_k cos w_k(a + b - c), which peaks only at c = a + b mod 113.
 
     Picture: five clocks, one per key frequency (k = 14 large, the others small), 113 glass
-    beads each, bead n at angle w_k n clockwise from the top. 0-3.1 s the beads drift as a
-    jumble (each a fixed random offset, swirled and wobbled by sinusoids in t, the only use
-    of settings.rng besides the stagger) and pull into the rings, staggered per number. Then
-    every hand turns by (k x mod 113) / 113 of a turn for x = 47, then 85 (landing on 19 on
-    every clock), then 101 (landing on 7), each sweep smoothstepped, its arc drawn. The panel
+    beads each, bead n at angle w_k n clockwise from the top. From frame 0 every hand turns by
+    (k x mod 113) / 113 of a turn for x = 47, then 85 (landing on 19 on every clock), then
+    101 (landing on 7), each sweep smoothstepped, its arc drawn. The panel
     below draws, live from the hand angles phi_k(t), the five waves cos(phi_k - w_k c) and
     their mean at integer c as stems topped by glass beads: aligned at 0, 47, 19 and 7,
     smeared mid-sweep. Every frame is a closed form in s = 15 frame / 899.
@@ -218,34 +221,13 @@ def generate(settings: ImageProcessingSettings = None):
     bead_radii = [BEAD_R] + [SMALL_BEAD_R] * 4
     theta = 2 * np.pi * ((keys[:, None] * numbers[None, :]) % P) / P  # (5, 113)
 
-    # the jumble: one random offset per number (shared by all clocks, scaled), swirl
-    # and wobble phases, and a stagger for the gathering
-    offset = rng.normal(0, 0.55, (P, 2))
-    offset *= np.minimum(1, 1.05 / np.linalg.norm(offset, axis=1))[:, None]
-    wobble_f = rng.uniform(0.25, 0.7, (P, 2))
-    wobble_p = rng.uniform(0, 2 * np.pi, (P, 2))
-    stagger = rng.uniform(0, 1, P)
-    swirl = rng.choice([-1.0, 1.0])
-
     lut = palette_lut(PALETTE, 512)
     base_colour = lut[(numbers * 511 // P)]  # (113, 3) RGB
     wave_colour = lut[(np.arange(len(KEYS)) * 511 // len(KEYS))]
 
-    def bead_positions(s):
-        """(5, 113) x and y of every bead at time s."""
-        g0, g1 = GATHER
-        u = ease((s - g0 - 1.25 * stagger) / (g1 - g0 - 1.25))
-        wob = 0.10 * np.sin(2 * np.pi * wobble_f * s + wobble_p)
-        ang = swirl * (0.55 * s + 1.6 * (1 - u))
-        ca, sa = np.cos(ang), np.sin(ang)
-        jx = (ca * offset[:, 0] - sa * offset[:, 1]) + wob[:, 0]
-        jy = (sa * offset[:, 0] + ca * offset[:, 1]) + wob[:, 1]
-        xs, ys = np.empty((5, P)), np.empty((5, P))
-        for j, ((cx, cy), rad) in enumerate(zip(centres, radii)):
-            rx, ry = cx + rad * np.sin(theta[j]), cy - rad * np.cos(theta[j])
-            xs[j] = (1 - u) * (cx + rad * jx) + u * rx
-            ys[j] = (1 - u) * (cy + rad * jy) + u * ry
-        return xs, ys, u
+    # every bead's place on its ring, (5, 113)
+    xs = np.array([c[0] + r * np.sin(th) for c, r, th in zip(centres, radii, theta)])
+    ys = np.array([c[1] - r * np.cos(th) for c, r, th in zip(centres, radii, theta)])
 
     # --- Static layers ----------------------------------------------------------------
     rows, cols = np.mgrid[0:HEIGHT, 0:WIDTH].astype(np.float32)
@@ -290,12 +272,8 @@ def generate(settings: ImageProcessingSettings = None):
     num_masks = [latex_mask(rf"${n}$", 40) for n in range(P)]
     k_masks = [latex_mask(rf"$k = {k}$", 34 if j else 38) for j, k in enumerate(KEYS)]
     texts = {
-        "intro1": latex_mask(
+        "intro": latex_mask(
             r"$\mathrm{inside\ a\ small\ AI\ that\ learned\ to\ add}$", 50
-        ),
-        "intro2": latex_mask(
-            r"$n\ \mapsto\ (\cos w_k n,\ \sin w_k n),\quad w_k = \frac{2\pi k}{113}$",
-            46,
         ),
         "q1": latex_mask(rf"${A} + {B} = \ ?$", 58),
         "a1": latex_mask(
@@ -305,17 +283,14 @@ def generate(settings: ImageProcessingSettings = None):
         "a2": latex_mask(rf"${ANSWER_1} + {D} = {ANSWER_1 + D} \equiv {ANSWER_2}$", 52),
         "end1": latex_mask(r"$\mathrm{shown\ 30\%\ of\ all\ 12{,}769\ sums{,}}$", 52),
         "end2": latex_mask(r"$\mathrm{it\ built\ five\ clocks\ on\ its\ own}$", 52),
-        "formula": latex_mask(
-            r"$\mathrm{score}(c) = \sum_k\ \cos\, w_k(a + b - c)$", 44
-        ),
     }
 
     # highlights: (number, colour, on, off); a landing flares
     highlights = (
-        (A, CYAN, QUESTION, 8.6),
-        (B, MAGENTA, QUESTION, 8.6),
-        (ANSWER_1, GOLD, SWEEPS[1][2] - 0.05, 11.3),
-        (D, MAGENTA, SECOND + 0.1, 11.6),
+        (A, CYAN, -1.0, SWEEPS[1][2] + 0.4),
+        (B, MAGENTA, -1.0, SWEEPS[1][2] + 0.4),
+        (ANSWER_1, GOLD, SWEEPS[1][2] - 0.05, SWEEPS[2][2] + 0.3),
+        (D, MAGENTA, SECOND + 0.1, SWEEPS[2][2] + 0.6),
         (ANSWER_2, GOLD, SWEEPS[2][2] - 0.05, 99.0),
     )
     landings = (SWEEPS[0][2], SWEEPS[1][2], SWEEPS[2][2])
@@ -331,9 +306,7 @@ def generate(settings: ImageProcessingSettings = None):
         canvas = background.copy()
         lines = np.zeros((HEIGHT, WIDTH, 3), np.uint8)
 
-        xs, ys, u = bead_positions(s)
-        formed = float(ease((s - 2.6) / 0.6))
-        canvas += formed * tracks_f
+        canvas += tracks_f
         phi = hand_angles(s)
 
         # bead colours and gains: base palette, highlights, a glint sweeping the dial
@@ -350,35 +323,33 @@ def generate(settings: ImageProcessingSettings = None):
         colours = base_colour * (1 - np.clip(weight, 0, 1))[:, None] + mix
 
         for j, ((cx, cy), rad) in enumerate(zip(centres, radii)):
-            glint = 1 + 0.8 * formed * np.exp(
+            glint = 1 + 0.8 * np.exp(
                 -((np.angle(np.exp(1j * (theta[j] - 1.3 * s - 0.4 * j)))) ** 2) / 0.04
             )
             g = gain * glint * (1.0 if j == 0 else 1.25)
             draw_beads(canvas, xs[j], ys[j], bead_radii[j], colours, g)
 
             # hand, hub and sweep arcs
-            hand_alpha = float(ease((s - 3.0) / 0.5))
-            if hand_alpha > 0:
-                tip = rad - (16 if j == 0 else 7)
-                hx, hy = cx + tip * np.sin(phi[j]), cy - tip * np.cos(phi[j])
-                cv2.line(
-                    lines,
-                    pt(cx, cy),
-                    pt(hx, hy),
-                    ink(WHITE, 0.75 * hand_alpha),
-                    3 if j == 0 else 2,
-                    cv2.LINE_AA,
-                    SHIFT,
-                )
-                cv2.circle(
-                    lines,
-                    pt(cx, cy),
-                    int((7 if j == 0 else 4) * SUB),
-                    ink(WHITE, 0.6 * hand_alpha),
-                    -1,
-                    cv2.LINE_AA,
-                    SHIFT,
-                )
+            tip = rad - (16 if j == 0 else 7)
+            hx, hy = cx + tip * np.sin(phi[j]), cy - tip * np.cos(phi[j])
+            cv2.line(
+                lines,
+                pt(cx, cy),
+                pt(hx, hy),
+                ink(WHITE, 0.75),
+                3 if j == 0 else 2,
+                cv2.LINE_AA,
+                SHIFT,
+            )
+            cv2.circle(
+                lines,
+                pt(cx, cy),
+                int((7 if j == 0 else 4) * SUB),
+                ink(WHITE, 0.6),
+                -1,
+                cv2.LINE_AA,
+                SHIFT,
+            )
             for start, swept, k in sweep_arcs(s):
                 t1 = SWEEPS[k][2]
                 fade = 1 - float(ease((s - (t1 + 1.2)) / 0.8))
@@ -401,52 +372,48 @@ def generate(settings: ImageProcessingSettings = None):
                 )
 
         # the readout panel: five waves and their mean, live from the hand angles
-        panel = float(ease((s - 1.0) / 0.9))
-        score = np.zeros(P)
-        if panel > 0:
-            canvas += panel * baseline_f
-            waves_fine = np.cos(phi[:, None] - 2 * np.pi * keys[:, None] * c_fine / P)
-            for j in range(len(KEYS)):
-                yy = WAVE_Y - 0.55 * WAVE_AMP * waves_fine[j]
-                poly = np.stack([wave_x(c_fine), yy], 1) * SUB
-                cv2.polylines(
-                    lines,
-                    [np.round(poly).astype(np.int32)],
-                    False,
-                    ink(wave_colour[j], 0.13 * panel),
-                    1,
-                    cv2.LINE_AA,
-                    SHIFT,
-                )
-            score = np.cos(
-                phi[:, None] - 2 * np.pi * keys[:, None] * c_int[None, :] / P
-            ).mean(0)
-            peakness = np.clip((score - 0.55) / 0.45, 0, 1) ** 2
-            for c in range(P):
-                x = wave_x(c)
-                level = 0.35 + 0.3 * max(score[c], 0) + 0.4 * peakness[c]
-                rgb = PALE * (1 - peakness[c]) + GOLD * peakness[c]
-                cv2.line(
-                    lines,
-                    pt(x, WAVE_Y),
-                    pt(x, WAVE_Y - WAVE_AMP * score[c]),
-                    ink(rgb, level * panel),
-                    2 if peakness[c] < 0.3 else 4,
-                    cv2.LINE_AA,
-                    SHIFT,
-                )
-            stem_col = (
-                PALE[None, :] * (1 - peakness[:, None])
-                + GOLD[None, :] * peakness[:, None]
+        canvas += baseline_f
+        waves_fine = np.cos(phi[:, None] - 2 * np.pi * keys[:, None] * c_fine / P)
+        for j in range(len(KEYS)):
+            yy = WAVE_Y - 0.55 * WAVE_AMP * waves_fine[j]
+            poly = np.stack([wave_x(c_fine), yy], 1) * SUB
+            cv2.polylines(
+                lines,
+                [np.round(poly).astype(np.int32)],
+                False,
+                ink(wave_colour[j], 0.13),
+                1,
+                cv2.LINE_AA,
+                SHIFT,
             )
-            draw_beads(
-                canvas,
-                wave_x(c_int).astype(np.float64),
-                WAVE_Y - WAVE_AMP * score,
-                STEM_BEAD_R,
-                stem_col,
-                panel * (0.7 + 2.2 * peakness),
+        score = np.cos(
+            phi[:, None] - 2 * np.pi * keys[:, None] * c_int[None, :] / P
+        ).mean(0)
+        peakness = np.clip((score - 0.55) / 0.45, 0, 1) ** 2
+        for c in range(P):
+            x = wave_x(c)
+            level = 0.35 + 0.3 * max(score[c], 0) + 0.4 * peakness[c]
+            rgb = PALE * (1 - peakness[c]) + GOLD * peakness[c]
+            cv2.line(
+                lines,
+                pt(x, WAVE_Y),
+                pt(x, WAVE_Y - WAVE_AMP * score[c]),
+                ink(rgb, level),
+                2 if peakness[c] < 0.3 else 4,
+                cv2.LINE_AA,
+                SHIFT,
             )
+        stem_col = (
+            PALE[None, :] * (1 - peakness[:, None]) + GOLD[None, :] * peakness[:, None]
+        )
+        draw_beads(
+            canvas,
+            wave_x(c_int).astype(np.float64),
+            WAVE_Y - WAVE_AMP * score,
+            STEM_BEAD_R,
+            stem_col,
+            0.7 + 2.2 * peakness,
+        )
 
         canvas += lines.astype(np.float32) * (LINE_GAIN / 255)
 
@@ -468,8 +435,7 @@ def generate(settings: ImageProcessingSettings = None):
                 items.append((mask, int(x), int(y), alpha, rgb, anchor))
 
         intro = window(s, INTRO[0], INTRO[1], 0.4, 0.35)
-        put(texts["intro1"], CX, TEXT_Y1, intro)
-        put(texts["intro2"], CX, TEXT_Y2 - 6, intro)
+        put(texts["intro"], CX, TEXT_Y2 + 8, intro)
         q1 = window(s, QUESTION, END_TEXT - 0.5, 0.35, 0.4)
         # the question fades out, then the answer fades in (no crossfade of glyphs)
         t1, t2 = SWEEPS[1][2] + 0.05, SWEEPS[2][2] + 0.05
@@ -493,15 +459,13 @@ def generate(settings: ImageProcessingSettings = None):
         end = float(ease((s - END_TEXT) / 0.5))
         put(texts["end1"], CX, TEXT_Y1, end)
         put(texts["end2"], CX, TEXT_Y2, end)
-        put(texts["formula"], CX, FORMULA_Y, float(ease((s - 2.0) / 0.6)))
 
-        labels = float(ease((s - 3.0) / 0.5))
         for j, ((cx, cy), rad) in enumerate(zip(centres, radii)):
             if j == 0:
-                put(k_masks[0], cx, cy + 0.42 * rad, labels, PALE)
+                put(k_masks[0], cx, cy + 0.42 * rad, 1.0, PALE)
             else:
-                put(k_masks[j], cx, cy + rad + 16, labels, PALE)
-        put(num_masks[0], CX, CY - R - 26 - num_masks[0].shape[0], labels * 0.8, PALE)
+                put(k_masks[j], cx, cy + rad + 16, 1.0, PALE)
+        put(num_masks[0], CX, CY - R - 26 - num_masks[0].shape[0], 0.8, PALE)
         for n, rgb, t_on, t_off in highlights:
             h = window(s, t_on, t_off, 0.35, 0.45)
             if h > 0 and n != 0:
@@ -509,19 +473,18 @@ def generate(settings: ImageProcessingSettings = None):
                 lx = CX + (R + 38) * np.sin(a)
                 ly = CY - (R + 38) * np.cos(a) - num_masks[n].shape[0] / 2
                 put(num_masks[n], lx, ly, h, rgb)
-        if panel > 0:
-            c_peak = int(np.argmax(score))
-            clear = float(np.clip((score[c_peak] - 0.88) / 0.1, 0, 1))
-            m = num_masks[c_peak]
-            px = np.clip(wave_x(c_peak), 40, WIDTH - 40)
-            put(
-                m,
-                px + 12,
-                WAVE_Y - WAVE_AMP * score[c_peak] - m.shape[0] + 6,
-                panel * clear,
-                GOLD,
-                "left",
-            )
+        c_peak = int(np.argmax(score))
+        clear = float(np.clip((score[c_peak] - 0.88) / 0.1, 0, 1))
+        m = num_masks[c_peak]
+        px = np.clip(wave_x(c_peak), 40, WIDTH - 40)
+        put(
+            m,
+            px + 12,
+            WAVE_Y - WAVE_AMP * score[c_peak] - m.shape[0] + 6,
+            clear,
+            GOLD,
+            "left",
+        )
 
         if items:
             alpha = np.zeros((HEIGHT, WIDTH, 1), np.float32)
@@ -566,7 +529,7 @@ def soundtrack(rng):
     Ambient: a slow lydian pad bed (one chord per scene: I, II at the question, I at the
     first answer, vi at the second question, I at the second answer) with a soft choir
     ("u") swelling in whenever the five clocks agree on an answer. The lead is a kalimba
-    playing the maths: one note per clock as its ring closes (rising), the two addends
+    playing the maths: one rising note per clock at the start, the two addends
     when the question appears, a soft tick each time the big hand passes an hour mark
     during a sweep (from the same hand angle), the number at each landing (pitch from
     its value), and a five-note arpeggio, one per clock, under the closing line.
@@ -595,9 +558,9 @@ def soundtrack(rng):
             voice = audio.choir(float(audio.midi_to_hz(midi)), 2.6, 0.17, 0.5, 2.2, "u")
             audio.add(track, voice, when - 0.15, circular=False)
 
-    # kalimba: rings closing, one per clock
+    # kalimba: a greeting, one note per clock
     for j, degree in enumerate((0, 2, 4, 6, 7)):
-        kal(degree, 2.45 + 0.16 * j, 0.34, -0.6 + 0.3 * j)
+        kal(degree, 0.03 + 0.16 * j, 0.34, -0.6 + 0.3 * j)
     # the question: both addends
     kal(degree_of(A), QUESTION + 0.05, 0.42, -0.3)
     kal(degree_of(B), QUESTION + 0.32, 0.38, 0.3)

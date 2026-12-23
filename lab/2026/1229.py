@@ -11,7 +11,8 @@ This is the small-world network of Watts and Strogatz (1998), and it explains th
 six degrees of separation. If you only knew your neighbours, the distance between
 two people would grow like √N: about 40,000 handshakes across 8 billion people.
 A few random long links make it grow like ln N instead, and the whole planet
-shrinks to about six, as Stanley Milgram's chain letters found in 1967.
+shrinks to about six, close to what Stanley Milgram's chain letters suggested for
+the United States in 1967.
 
 Listen: a warm pad holds the room; a felt piano climbs four notes as the wave
 reaches a quarter, half, three quarters and all of the people. Slow at first,
@@ -50,6 +51,7 @@ HOOK = "Why is everyone six handshakes away?"
 HOOK_Y = 236
 HOOK_COLOUR = "#f7e6c4"
 
+COVER_SECONDS = 7.5  # the frame shown on the profile grid
 DURATION = 15.0  # seconds, one-shot
 FRAME_COUNT = frame_count(DURATION)
 
@@ -65,8 +67,7 @@ FADE_OUT_LIT = (3.45, 3.95)  # the first wave's light dies down
 LINKS_GROW = (3.5, 4.15)  # the long links are drawn, from both ends
 ROW_B_IN = (3.55, 4.05)  # "+ 120 random links" counter
 COUNTERS_OUT = (6.3, 6.7)  # the counters fade out ...
-LAWS_IN = (6.75, 7.25)  # ... and the two scaling laws fade in
-EARTH_IN = (9.9, 10.5)  # the planet-sized numbers
+EARTH_IN = (6.7, 7.2)  # ... and the planet-sized numbers take their place
 FADE = 0.35  # s: fade to the background at the end
 
 # --- Camera -------------------------------------------------------------------------
@@ -94,8 +95,7 @@ NODE_GAIN = 2.2
 BACK_GAIN = 0.28  # what shows through the glass from the far side
 
 # --- Text (px) ----------------------------------------------------------------------
-ROW_A_Y, ROW_B_Y = 410, 482  # the two counters (and later the two laws)
-EARTH_Y = 250  # where the hook was
+ROW_A_Y, ROW_B_Y = 410, 482  # the two counters, then the planet's two lines
 TEXT_SIZE = 48
 GAP, NUMBER_HALF = 22, 40  # px: around the counters' numbers (half a number's box)
 
@@ -343,14 +343,6 @@ def generate(settings: ImageProcessingSettings = None):
     )
     unit = latex_mask(r"$\mathrm{handshakes}$", TEXT_SIZE)
     unit_one = latex_mask(r"$\mathrm{handshake}$", TEXT_SIZE)
-    law_a = latex_mask(
-        r"$\mathrm{neighbours\ only}\text{:}\ \ \mathrm{distance} \propto \sqrt{N}$",
-        TEXT_SIZE,
-    )
-    law_b = latex_mask(
-        r"$\mathrm{random\ links}\text{:}\ \ \mathrm{distance} \propto \ln N$",
-        TEXT_SIZE,
-    )
     earth = [
         latex_mask(r"$\mathrm{8\ billion\ people}\text{:}$", TEXT_SIZE + 8),
         latex_mask(
@@ -390,7 +382,6 @@ def generate(settings: ImageProcessingSettings = None):
 
     def text_layer(s):
         layer = np.zeros((HEIGHT, WIDTH, 3), np.float32)
-        laws = float(smoothstep((s - LAWS_IN[0]) / (LAWS_IN[1] - LAWS_IN[0])))
         keep = 1 - float(
             smoothstep((s - COUNTERS_OUT[0]) / (COUNTERS_OUT[1] - COUNTERS_OUT[0]))
         )
@@ -400,13 +391,10 @@ def generate(settings: ImageProcessingSettings = None):
             if b > 0:
                 n_b = handshakes(1, s)
                 counter_row(layer, row_b, n_b, ROW_B_Y, TEXT, b * keep)
-        if laws > 0:
-            blit_mask(layer, law_a, WIDTH // 2, ROW_A_Y, TEXT_DIM * 1.4, laws, "centre")
-            blit_mask(layer, law_b, WIDTH // 2, ROW_B_Y, TEXT, laws, "centre")
         e = float(smoothstep((s - EARTH_IN[0]) / (EARTH_IN[1] - EARTH_IN[0])))
         if e > 0:
-            for i, mask in enumerate(earth):
-                blit_mask(layer, mask, WIDTH // 2, EARTH_Y + 72 * i, TEXT, e, "centre")
+            for mask, y in zip(earth, (ROW_A_Y, ROW_B_Y)):
+                blit_mask(layer, mask, WIDTH // 2, y, TEXT, e, "centre")
         return layer
 
     def project(p, rot):

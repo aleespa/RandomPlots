@@ -43,11 +43,12 @@ from common.video import (
 )
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = "5 cells. When does it stop?"
+HOOK = "5 cells, 1,103 generations"
 HOOK_Y = 250
 HOOK_COLOUR = "#fff1dc"
 
 DURATION = 15.0  # seconds, a one-shot
+COVER_SECONDS = 8.57  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 GPU_WORKERS = 4
 

@@ -7,7 +7,7 @@ a picture of the note: play a higher one and more lines appear.
 
 Each figure is a standing wave of the plate, drawn with the classic approximation
 cos(nπx)cos(mπy) ± cos(mπx)cos(nπy) = 0, where the pitch goes as n² + m². Ernst Chladni
-published these figures in 1787 and showed them to Napoleon in 1808.
+published these figures in 1787 and later showed them to Napoleon.
 
 Listen: a bowed note for each figure, rising as the patterns get finer, and the hiss of
 sand as it jumps.
@@ -43,6 +43,7 @@ HOOK_Y = 250
 HOOK_COLOUR = "#fff1dc"
 
 DURATION = 15.0  # seconds, a one-shot
+COVER_SECONDS = 11.79  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 
 # --- The notes ----------------------------------------------------------------------

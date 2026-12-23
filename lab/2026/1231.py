@@ -16,7 +16,10 @@ Stanisław Ulam in 1963. Why prime numbers favour those lines is still only conj
 
 Happy New Year!
 
-Made with Python, NumPy, PyTorch & OpenCV.
+Listen: each prime in the sieve plays a note as it starts, higher and sooner every time. When
+2027 lights up the horns come in, and every firework cracks as it bursts.
+
+Made with Python, NumPy, PyTorch & OpenCV. Sound synthesized in NumPy.
 #ulamspiral #primenumbers #mathart #generativeart #randomplots
 """
 
@@ -26,19 +29,25 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from common import audio
 from common.gpu import blur, gaussian_kernel, select_device, splat, wide_blur
 from common.image_processing import ImageProcessingSettings
+from common.music import Scale, beat
 from common.video import (
     FPS,
     HEIGHT,
     WIDTH,
     frame_count,
+    hook_alpha,
     latex_mask,
     render_frames,
     smoothstep,
 )
 
 DURATION = 15.0
+COVER_SECONDS = (
+    12.0  # grid cover (tools.post_reel): 2027, its factorised neighbours, the greeting
+)
 FRAME_COUNT = frame_count(DURATION)
 
 HOOK = "Is 2027 a prime number?"
@@ -71,11 +80,15 @@ TEXT = [  # (tex, em px, y, fade-in start), centred
     ),
 ]
 # The neighbouring years, factorised, one line at a time down the left side.
-YEARS = range(2020, 2031)
-YEARS_X, YEARS_Y, YEARS_STEP, YEARS_EM = 64, 490, 62, 44
-YEARS_IN, YEARS_EVERY = 6.6, 0.22  # s: first line, then one more every this long
-NEXT_PRIME_YEAR = 2039
+YEARS = range(2025, 2030)
+YEARS_X, YEARS_Y, YEARS_STEP, YEARS_EM = 64, 500, 72, 52
+YEARS_IN, YEARS_EVERY = 6.6, 0.3  # s: first line, then one more every this long
+# The greeting under them: (words, y), then em px and the fade-in start.
+GREETING = (("Happy", 920), ("New Year", 1040))
+GREETING_EM, GREETING_IN = 116, 9.4
 TEXT_FADE = 0.45
+# Dark band behind the opening line and the list: rows fully dark, soft edge px, strength.
+HOOK_BAND, HOOK_BAND_EDGE, HOOK_BAND_DARK = (270, 490), 110.0, 0.86
 LIST_Y, LIST_EM, LIST_OUT = 420, 46, (4.75, 5.2)  # the growing list of sieving primes
 END_FADE = 0.4  # s: fade to black at the very end
 
@@ -108,6 +121,23 @@ EXPOSURE = 1.25
 RING_LIFE, RING_RADIUS = 1.1, 320.0  # s, px: the flare rings
 FIREWORK_TRAIL = 12  # samples of each particle's recent path
 GPU_WORKERS = 6
+
+# --- Soundtrack: a festive nu-disco one-shot whose drop lands on the flare of 2027 -----
+STYLE = (
+    "horns"  # "horns" (brass stabs) or "steel" (steel pans); an --audio-only tag wins
+)
+BPM = 126.0
+ROOT, MODE = 62, "major"  # D major
+CHORDS = (3, 4, 2, 5, 4)  # G, A, F sharp minor, B minor, A: one per bar from the drop
+HOME_BEAT = 18  # beats after the drop: the home chord, left to ring
+# The riff, bar by bar: (sixteenth, scale degree of its top note, length in sixteenths).
+RIFF = (
+    ((0, 9, 2), (3, 9, 1), (6, 11, 2), (10, 9, 1), (12, 7, 3)),
+    ((0, 8, 2), (3, 8, 1), (6, 11, 2), (10, 10, 1), (12, 8, 3)),
+    ((0, 11, 2), (3, 11, 1), (6, 13, 2), (10, 11, 1), (12, 9, 3)),
+    ((0, 12, 2), (3, 11, 1), (6, 9, 2), (8, 11, 1), (10, 12, 1), (12, 14, 3)),
+    ((0, 11, 1), (2, 11, 1), (4, 13, 1), (6, 13, 1)),
+)
 
 
 def rgb(colour: str) -> np.ndarray:
@@ -238,6 +268,181 @@ def fireworks(rng):
     ]
 
 
+def brass(freq, length, velocity=0.6, bright=1.0):
+    """
+    A synth horn: three detuned saws whose upper harmonics bloom just after the attack
+    and close again, with a small scoop up into the note. STEREO (samples, 2).
+    """
+    release = 0.09
+    t = np.arange(int((length + release) * audio.SAMPLE_RATE)) / audio.SAMPLE_RATE
+    bloom = (1 - np.exp(-t / 0.018)) * (0.45 + 0.55 * np.exp(-t / 0.22)) * bright
+    scoop = 2.0 ** (-0.5 * np.exp(-t / 0.016) / 12)
+    out = np.zeros((len(t), 2))
+    for cents, left, right in ((-8, 0.8, 0.3), (0, 0.6, 0.6), (8, 0.3, 0.8)):
+        phase = 2 * np.pi * freq * 2 ** (cents / 1200) * np.cumsum(scoop)
+        phase /= audio.SAMPLE_RATE
+        voice = np.zeros_like(t)
+        for k in range(1, 23):
+            if k * freq > 12000:
+                break
+            cutoff = 500 + 4200 * bloom
+            voice += np.sin(k * phase + cents) / k / (1 + (k * freq / cutoff) ** 2)
+        out += voice[:, None] * np.array([left, right])
+    gate = np.clip(t / 0.006, 0, 1) * np.clip((length + release - t) / release, 0, 1)
+    return 0.3 * velocity * gate[:, None] * out
+
+
+def steel(freq, length, velocity=0.6, bright=1.0):
+    """A steel pan: a wobbling fundamental with strong octave and twelfth. STEREO."""
+    t = np.arange(int((length + 0.6) * audio.SAMPLE_RATE)) / audio.SAMPLE_RATE
+    note = np.zeros_like(t)
+    for ratio, gain, ring in ((1, 1, 0.5), (2.003, 0.7, 0.32), (3.01, 0.35, 0.16)):
+        wobble = 0.4 * np.sin(2 * np.pi * 5.5 * t) * np.exp(-t / 0.4)
+        note += gain * np.sin(2 * np.pi * ratio * freq * t + wobble) * np.exp(-t / ring)
+    note += 0.25 * bright * np.sin(2 * np.pi * 5.2 * freq * t) * np.exp(-t / 0.03)
+    note *= (1 - np.exp(-t / 0.002)) * np.clip((t[-1] - t) / 0.05, 0, 1)
+    return 0.55 * velocity * audio.pan(note, 0.15)
+
+
+def bass_note(freq, length, velocity=0.6):
+    """A round disco bass: a few harmonics closing quickly. Mono."""
+    t = np.arange(int((length + 0.03) * audio.SAMPLE_RATE)) / audio.SAMPLE_RATE
+    note = sum(
+        np.sin(2 * np.pi * k * freq * t) / k * np.exp(-t * (k - 1) / 0.12)
+        for k in range(1, 9)
+    )
+    gate = np.clip(t / 0.004, 0, 1) * np.clip((length + 0.03 - t) / 0.03, 0, 1)
+    return 0.6 * velocity * gate * note
+
+
+def clap(rng, velocity=0.6):
+    """Three quick bursts of band-passed noise and a short tail. Mono."""
+    t = np.arange(int(0.3 * audio.SAMPLE_RATE)) / audio.SAMPLE_RATE
+    env = 0.7 * np.exp(-np.clip(t - 0.022, 0, None) / 0.07) * (t >= 0.022)
+    for start in (0.0, 0.011):
+        env += (t >= start) * np.exp(-np.clip(t - start, 0, None) / 0.004)
+    noise = rng.standard_normal((len(t), 1))
+    noise = audio.lowpass(
+        audio.highpass(noise, 900, circular=False), 5200, circular=False
+    )
+    return velocity * env * noise[:, 0]
+
+
+def firework(rng, velocity=0.5):
+    """A distant shell: a soft thump, then crackle thinning out. Mono."""
+    t = np.arange(int(1.4 * audio.SAMPLE_RATE)) / audio.SAMPLE_RATE
+    thump = np.sin(2 * np.pi * 75 * t * np.exp(-t / 1.5)) * np.exp(-t / 0.12)
+    crackle = np.zeros_like(t)
+    for when in rng.exponential(0.35, 60) + 0.08:
+        i = int(when * audio.SAMPLE_RATE)
+        grain = min(260, len(t) - i)
+        if grain > 0:
+            pop = rng.standard_normal(grain) * np.exp(-np.arange(grain) / 50)
+            crackle[i : i + grain] += pop * np.exp(-when / 0.6)
+    return velocity * (thump + 0.3 * crackle)
+
+
+def soundtrack(shells, style, rng):
+    """
+    One-shot nu-disco at 126 BPM on a grid anchored to FLARE, the moment 2027 lights up.
+
+    Build (0 - 5 s): each sieving prime plays one note when its sweep starts (pulled to
+    the nearest sixteenth), climbing the scale, so the shrinking gaps of the sieve are the
+    acceleration. A muffled kick, a clap roll and a riser join in; half a beat of air
+    before the drop. Drop (5 s): four on the floor, claps, off-beat hats, an octave bass
+    and RIFF in `style`'s voice over one chord a bar; every firework of the picture
+    cracks where it bursts. The home chord lands HOME_BEAT beats later and rings out.
+    """
+    b = beat(BPM)
+    step = b / 4
+    voice = {"horns": brass, "steel": steel}[style]
+    scale = Scale(ROOT, MODE)
+    lead, music, drums = (audio.silence(DURATION) for _ in range(3))
+
+    def put(track, sound, when):
+        if when >= 0:
+            audio.add(track, sound, when, circular=False)
+
+    # Build: the sieve plays itself.
+    starts, _ = sieve_schedule()
+    for k, when in enumerate(starts):
+        when = FLARE + round((when - FLARE) / step) * step
+        rise = k / (len(starts) - 1)
+        for degree, gain in ((k, 1.0), (k - 7, 0.6)):
+            note = voice(
+                scale.hz(degree), 0.2, (0.45 + 0.3 * rise) * gain, 0.3 + 0.7 * rise
+            )
+            put(lead, note, when)
+    for degree in (0, 4, 8):  # a held open chord from the first frame
+        swell = audio.pad(scale.hz(degree, -1), 4.2, 0.35, 0.05, 0.4, 0.45)
+        put(music, swell, 0.0)
+    for j in range(1, 11):
+        soft = audio.lowpass(audio.kick(0.75)[:, None], 220, circular=False)
+        put(drums, np.repeat(soft, 2, 1), FLARE - j * b)
+    for j in range(2, 17):  # a clap roll over the last four beats
+        put(drums, clap(rng, 0.09 + 0.25 * (1 - j / 17) ** 1.5), FLARE - j * step)
+    put(drums, audio.riser(2.2, rng, 300, 2400, 0.28), FLARE - 0.5 * b - 2.2)
+
+    # Drop.
+    kicks = [FLARE + j * b for j in range(HOME_BEAT + 1)]
+    for j, when in enumerate(kicks):
+        put(drums, audio.kick(1.0, 50), when)
+        if j < HOME_BEAT:
+            if j % 2:
+                put(drums, clap(rng, 0.5), when)
+            put(drums, audio.pan(audio.tick(rng, 0.5, 0.07, 6500), 0.2), when + b / 2)
+            for q in (1, 3):
+                hat = audio.tick(rng, 0.2, 0.02, 8000)
+                put(drums, audio.pan(hat, -0.3), when + q * step)
+    put(drums, audio.tick(rng, 0.7, 0.35, 4500), FLARE)  # crash
+    put(drums, audio.tick(rng, 0.6, 0.35, 4500), kicks[-1])
+
+    for bar, (root, riff) in enumerate(zip(CHORDS, RIFF)):
+        start = FLARE + 4 * bar * b
+        beats = 4 if bar < len(CHORDS) - 1 else HOME_BEAT - 4 * bar
+        for j in range(2 * beats):  # bass: low on the beat, the octave off it
+            freq = scale.hz(root - 7 if root > 2 else root, -1 - (j % 2 == 0))
+            put(music, bass_note(freq, 0.17, 0.62), start + j * b / 2)
+        for note in scale.chord(root, 4):
+            chord = audio.pad(
+                audio.midi_to_hz(note - 12), beats * b - 0.1, 0.2, 0.02, 0.12, 0.7
+            )
+            put(music, chord, start)
+            for j in range(beats):  # "ah" on the off-beats, a crowd answering
+                chop = audio.choir(
+                    audio.midi_to_hz(note), 0.12, 0.2, 0.02, 0.08, vowel="a"
+                )
+                put(music, chop, start + (j + 0.5) * b)
+        for sixteenth, top, length in riff:
+            for degree, gain in (
+                (top, 1.0),
+                (top - 2, 0.6),
+                (top - 4, 0.6),
+                (top - 7, 0.7),
+            ):
+                note = voice(scale.hz(degree, -1), length * step * 0.85, 0.75 * gain)
+                put(lead, note, start + sixteenth * step)
+    for degree, gain in ((0, 0.8), (4, 0.6), (7, 0.8), (9, 0.6), (11, 0.6), (14, 0.7)):
+        put(lead, voice(scale.hz(degree, -1), 0.75, 0.75 * gain), kicks[-1])
+        put(
+            music, audio.pad(scale.hz(degree, -1), 0.7, 0.22, 0.01, 0.7, 0.6), kicks[-1]
+        )
+    put(music, bass_note(scale.hz(0, -1), 0.6, 0.7), kicks[-1])
+
+    for when, side in shells:
+        put(drums, audio.pan(firework(rng, 0.42), side), when)
+
+    # The kick ducks everything held (the pumping of a dance record).
+    t = np.arange(len(music)) / audio.SAMPLE_RATE
+    since = np.where(t >= FLARE, (t - FLARE) % b, 9.0)
+    since[t >= kicks[-1]] = (t - kicks[-1])[t >= kicks[-1]]
+    music *= (1 - 0.6 * np.exp(-since / 0.09))[:, None]
+    lead = audio.delay(lead, 3 * step, 0.3, 0.16, circular=False)
+    wet = audio.reverb(lead + 0.8 * music, rng, 1.4, 0.18, circular=False)
+    track = audio.fade(wet + 0.85 * drums, 0.005, 0.5)
+    return audio.master(track, loop=False)
+
+
 def generate(settings: ImageProcessingSettings = None):
     """
     The numbers 1..2029 on an Ulam spiral (1 at the centre, then counter-clockwise rings;
@@ -259,9 +464,9 @@ def generate(settings: ImageProcessingSettings = None):
       with the screen position of the point between 2027 and 2029 moving linearly in the
       same eased parameter, then drifts 10% closer. From ~52 px per cell each bead shows
       its number.
-    - 4.95 "2027 is prime", 6.0 the subtitle, from 6.6 the years 2020-2030 factorised
-      (trial division) one line every 0.22 s down the left side, the primes in gold, then
-      the next prime year; dark shading under the text. Seven more shells burst around the
+    - 4.95 "2027 is prime", 6.0 the subtitle, from 6.6 the years 2025-2029 factorised
+      (trial division) one line every 0.3 s down the left side, the primes in gold, then
+      "Happy New Year" from 9.4; dark shading under the text. Seven more shells burst around the
       target between 6.3 and 11.6 (closed-form ballistic particles with drag and gravity,
       trails from earlier times); the last 0.4 s fades to black.
 
@@ -330,14 +535,10 @@ def generate(settings: ImageProcessingSettings = None):
         list_x.append(int(round(x)))
         x += w + gap
     years = [(tensor_mask(factor_tex(y), YEARS_EM), y in (YEAR, TWIN)) for y in YEARS]
-    years.append(
-        (
-            tensor_mask(
-                rf"$\mathrm{{next\ prime\ year\ is\ }}{NEXT_PRIME_YEAR}$", YEARS_EM
-            ),
-            True,
-        )
-    )
+    greeting = [
+        (tensor_mask(rf"$\mathrm{{{words}}}$".replace(" ", r"\ "), GREETING_EM), y)
+        for words, y in GREETING
+    ]
     # Numbers on the beads: those inside the opening and the final views.
     near = []
     for when in (0.0, DURATION):
@@ -365,6 +566,10 @@ def generate(settings: ImageProcessingSettings = None):
     step_next[1:N] = pos[2 : N + 1] - pos[1:N]
     step_prev_t, step_next_t = gpu(step_prev), gpu(step_next)
     thread_rgb = gpu(rgb(WHITE_GOLD))
+    rows_from_band = np.maximum(
+        HOOK_BAND[0] - np.arange(HEIGHT), np.arange(HEIGHT) - HOOK_BAND[1]
+    )
+    hook_shade = gpu(1 - smoothstep(rows_from_band / HOOK_BAND_EDGE))[:, None, None]
     top_shade = gpu(1 - smoothstep((np.arange(HEIGHT) - 460) / 160.0))[:, None, None]
     column = 1 - smoothstep((np.arange(WIDTH) - 560) / 160.0)[None, :]
     rows = 1 - smoothstep((np.abs(np.arange(HEIGHT) - 870) - 440) / 120.0)[:, None]
@@ -598,6 +803,11 @@ def generate(settings: ImageProcessingSettings = None):
                     ink = dark_ink if k in (YEAR, TWIN) else text_rgb
                     blit(out, m, x0, y0, ink, a)
 
+            # A dark band keeps the opening line readable over the numbered beads.
+            band = HOOK_BAND_DARK * hook_alpha(frame)
+            if band > 0:
+                out.lerp_(255.0 * background, band * hook_shade)
+
             # The list of sieving primes, then the lines of text.
             list_alpha = 1 - float(
                 smoothstep((s - LIST_OUT[0]) / (LIST_OUT[1] - LIST_OUT[0]))
@@ -617,11 +827,14 @@ def generate(settings: ImageProcessingSettings = None):
                 x0 = (WIDTH - mask.shape[1]) // 2
                 blit(out, mask, x0, y0, text_rgb, a, halo=0.65)
             for j, (mask, special) in enumerate(years):
-                t0 = YEARS_IN + j * YEARS_EVERY + (0.5 if j == len(years) - 1 else 0)
+                t0 = YEARS_IN + j * YEARS_EVERY
                 a = float(smoothstep((s - t0) / 0.3))
-                y0 = YEARS_Y + j * YEARS_STEP + (14 if j == len(years) - 1 else 0)
+                y0 = YEARS_Y + j * YEARS_STEP
                 colour = gold_ink if special else text_rgb * 0.92
                 blit(out, mask, YEARS_X, y0, colour, a, halo=0.65)
+            for j, (mask, y0) in enumerate(greeting):
+                a = float(smoothstep((s - GREETING_IN - 0.3 * j) / TEXT_FADE))
+                blit(out, mask, YEARS_X, y0, gold_ink, a, halo=0.65)
 
             end = float(smoothstep((s - (DURATION - END_FADE)) / END_FADE))
             return out * (1 - end)
@@ -636,7 +849,14 @@ def generate(settings: ImageProcessingSettings = None):
         hook_y=HOOK_Y,
         hook_colour=HOOK_COLOUR,
     )
-    settings.save_video(fps=FPS, crf=18)
+    style = settings.audio_tag if settings.audio_tag in ("horns", "steel") else STYLE
+    bursts = np.unique(fw_t0, return_index=True)
+    shells = [
+        (float(t0), float(np.clip((fw_c[i, 0] - TARGET[0]) / 4 + 0.3, -0.8, 0.8)))
+        for t0, i in zip(*bursts)
+    ]
+    track = soundtrack(shells, style, settings.audio_rng)
+    settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 
 

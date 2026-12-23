@@ -45,6 +45,7 @@ HOOK_Y = 262
 HOOK_COLOUR = "#f6eee0"
 
 DURATION = 15.0  # seconds, a one-shot
+COVER_SECONDS = 4.29  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 WORKERS = 6  # modest: other renders share the machine
 

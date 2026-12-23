@@ -1,5 +1,5 @@
 """
-Every AI Image Starts as Pure Noise
+This AI Image Starts as Pure Noise
 
 This is how a diffusion model, the maths behind AI image generators like Stable
 Diffusion, draws a picture. 40,000 dots start as pure random noise. At each of 1,000
@@ -43,11 +43,12 @@ from common.video import (
 )
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = "Every AI image starts\nas pure noise"
+HOOK = "Stable Diffusion starts\nfrom pure noise"
 HOOK_Y = 250
 HOOK_COLOUR = "#f4f0e7"
 
 DURATION = 15.0
+COVER_SECONDS = 5.36  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 
 # --- Diffusion (DDPM, Ho, Jain & Abbeel 2020) ----------------------------------------

@@ -45,6 +45,7 @@ HOOK_Y = 236
 HOOK_COLOUR = "#fff1dc"
 
 DURATION = 15.0  # seconds, a one-shot
+COVER_SECONDS = 5.36  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 WORKERS = 10  # CPU threads (the GPU is left to other renders)
 

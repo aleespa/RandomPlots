@@ -45,6 +45,7 @@ HOOK_Y = 250
 HOOK_COLOUR = "#fff1dc"
 
 DURATION = 15.0  # seconds, a one-shot
+COVER_SECONDS = 4.29  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 
 # --- The folds --------------------------------------------------------------------

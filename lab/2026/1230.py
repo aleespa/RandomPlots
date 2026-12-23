@@ -49,6 +49,7 @@ from common.video import (
 )
 
 DURATION = 15.0  # seconds, a one-shot
+COVER_SECONDS = 6.43  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 
 # Opening line (LaTeX, drawn with common.video.draw_hook over the first 3 s).

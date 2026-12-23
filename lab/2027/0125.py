@@ -2,13 +2,14 @@
 An AI Beat a 56-Year-Old Record by One Multiplication
 
 Matrix multiplication the school way: two 4×4 matrices take 64 multiplications. In
-1969 Volker Strassen did it with 49, and for 56 years nobody beat that for complex
-numbers.
+1969 Volker Strassen did it with 49. Among methods that also work when the entries are
+themselves blocks of numbers, which is how huge matrices get multiplied fast, that stood
+as the record for ordinary numbers for 56 years.
 
 In 2025 Google DeepMind's AI AlphaEvolve found 48. Each glowing orb is one
 multiplication; the tiles show which entries of A and B it mixes (with weights like
 ½ and i/2) and where it lands in C. Add all 48 and you get A×B exactly. This
-arithmetic is what AI itself runs on. Can it be done with 47? Nobody knows.
+arithmetic is what AI itself runs on.
 
 Listen: a choir holds the chords; a glass bell rings for each product that mixes all
 16 entries of A.
@@ -51,9 +52,10 @@ VANISH = (1.3, 2.5)  # Strassen: 15 of the 64 orbs flare out, one after another
 TO_STRASSEN = (2.0, 0.55, 0.9)  # start, stagger, duration: the cube -> 7 groups of 7
 HEAT = (3.45, 4.2)  # the 49th orb heats up ... and bursts at HEAT[1]
 TO_SPHERE = (4.25, 0.4, 0.9)  # the 48 survivors -> a sphere
-SWEEP = (5.5, 13.3)  # one product after another lights up, with its recipe below
-FINAL = 13.45  # all 48 lit, C complete
+SWEEP = (5.5, 12.1)  # one product after another lights up, with its recipe below
+FINAL = 12.2  # all 48 lit, C complete; held for 2 s
 FADE_OUT = 0.4
+COVER_SECONDS = 12.86  # the frame shown on the profile grid
 
 # --- Layout (px) ---------------------------------------------------------------------
 CX, CY = WIDTH / 2, 790.0  # centre of the orbs
@@ -451,11 +453,11 @@ def generate(settings: ImageProcessingSettings = None):
     rotating cube (frame 0 already turns); 1.3-2.5 s the 15 Strassen orbs flare out one
     by one while the counter ticks 64 -> 49 and the rest fly into 7 groups of 7; the
     49th heats up and bursts at 4.2 s (counter 48, "AlphaEvolve"); the 48 survivors form
-    a Fibonacci sphere. 5.2-13.2 s a spotlight visits product r = 0..47 in turn
+    a Fibonacci sphere. 5.5-12.1 s a spotlight visits product r = 0..47 in turn
     (assigned greedily up front so it wanders over the side facing the camera) and the
     grids below show its real recipe: u_r over A, v_r over B, w_r into C, tiles
     coloured by the coefficient's phase (+1 cyan, +i violet, -1 amber, -i green), C
-    keeping a gold glow of the terms added so far. From 13.3 s all 48 glow and every C
+    keeping a gold glow of the terms added so far. From 12.2 s all 48 glow and every C
     entry is complete; a 0.4 s fade closes it.
 
     Rendering: NumPy/cv2 on a thread pool (WORKERS threads); orbs shaded analytically
@@ -520,7 +522,6 @@ def generate(settings: ImageProcessingSettings = None):
     )
     head = Text(r"$48\ \mathrm{multiplications{,}\ not}\ 49$", 70)
     sub = Text(r"$\mathrm{found\ by\ DeepMind\text{'}s\ AlphaEvolve}$", 58)
-    open_q = Text(r"$\mathrm{Can\ it\ be\ done\ with\ 47?\ Nobody\ knows.}$", 56)
     products = [
         Text(rf"$\mathrm{{product}}\ {r + 1}\ \mathrm{{of}}\ 48$", 60)
         for r in range(48)
@@ -646,19 +647,17 @@ def generate(settings: ImageProcessingSettings = None):
             for_line.draw(image, WIDTH // 2, COUNT_Y + 158, ink, first)
             fades = (
                 1 - ease((s - 1.75) / 0.3),
-                ease((s - 2.0) / 0.3) * (1 - ease((s - HEAT[1]) / 0.15)),
-                ease((s - HEAT[1]) / 0.2),
+                ease((s - 2.05) / 0.3) * (1 - ease((s - HEAT[1]) / 0.15)),
+                ease((s - HEAT[1] - 0.15) / 0.2),
             )
             for text, fade, colour in zip(methods, fades, (ink, ink, gold)):
                 text.draw(image, WIDTH // 2, COUNT_Y + 248, colour, first * float(fade))
         if show > 0:
             head.draw(image, WIDTH // 2, TOP_Y, gold, show)
-            swap = float(ease((s - FINAL - 0.3) / 0.4))
-            sub.draw(image, WIDTH // 2, TOP_Y + 100, ink, show * (1 - swap))
-            open_q.draw(image, WIDTH // 2, TOP_Y + 100, ink, swap)
-            out = 1 - float(ease((s - FINAL) / 0.25))
+            sub.draw(image, WIDTH // 2, TOP_Y + 100, ink, show)
+            out = 1 - float(ease((s - FINAL) / 0.15))
             products[k].draw(image, WIDTH // 2, PRODUCT_Y, ink, show * out)
-            enter = float(ease((s - FINAL - 0.25) / 0.4))
+            enter = float(ease((s - FINAL - 0.15) / 0.25))
             exact.draw(image, WIDTH // 2, PRODUCT_Y, gold, enter)
             for x0, label in zip(GRID_X, labels):
                 label.draw(image, x0 + GRID_W // 2, GRID_Y + GRID_W + 16, ink, show)

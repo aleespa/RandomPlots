@@ -43,6 +43,7 @@ from common.video import (
 )
 
 DURATION = 15.0  # seconds, one-shot
+COVER_SECONDS = 4.29  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 
 HOOK = "This is how your fingerprints formed"

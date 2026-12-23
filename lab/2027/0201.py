@@ -45,6 +45,7 @@ HOOK_Y = 236
 HOOK_COLOUR = "#f2fff4"
 
 DURATION = 15.0  # seconds, a one-shot
+COVER_SECONDS = 4.29  # the frame shown on the profile grid
 FRAME_COUNT = frame_count(DURATION)
 
 # --- The fern: Barnsley's four affine maps f(p) = A p + b and their odds ------------
