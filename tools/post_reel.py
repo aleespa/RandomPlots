@@ -23,6 +23,11 @@ random, unguessable https URL. The tunnel closes as soon as Instagram has fetche
 Quality: the master MP4 is uploaded untouched, even above Meta's 25 Mbps spec (Instagram
 accepts it and re-encodes everything anyway; any re-encode here measured worse). Only if
 Instagram rejects an over-spec file is a 24 Mbps HEVC copy built from the PNG frames.
+Videos encoded before 2026-12-23 have BT.601 colours and no colour label, which players may
+show shifted: for those a BT.709 copy, encoded from the frames, is uploaded instead.
+
+Refused unless `--force`: a video made from an older version of its script (see
+`common.render_record`), not at 60 fps, or without a soundtrack.
 
 Credentials live in `.env` at the repo root (gitignored):
 
@@ -50,9 +55,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import urllib.error
 import urllib.parse
 import urllib.request
+from fractions import Fraction
 from pathlib import Path
 
 from loguru import logger
+
+from common.render_record import changed_since_render
+from common.technology import (
+    BT709_TAGS,
+    add_audio_to_video,
+    images_to_video,
+    run_ffmpeg,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 ENV_PATH = ROOT / ".env"
@@ -450,6 +464,47 @@ def check_caption(caption: str):
     return problems
 
 
+def video_stream(video: Path) -> dict:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_streams",
+         "-of", "json", str(video)],
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    return (json.loads(out.stdout).get("streams") or [{}])[0]
+
+
+def has_old_colours(video: Path) -> bool:
+    """Encoded before `images_to_video` used BT.709: BT.601 and not labelled."""
+    return video_stream(video).get("color_space", "unknown") == "unknown"
+
+
+def colour_corrected(video: Path) -> Path:
+    """`<name>_bt709.mp4`: the video with BT.709 colours, labelled as such, so players show
+    the colours of the frames. Encoded from the PNGs like a new master when they are all
+    there, otherwise converted from the MP4. The soundtrack is copied untouched."""
+    out = video.with_name(f"{video.stem}_bt709.mp4")
+    logger.info(f"Correcting the colours of an older encode into {out.name}")
+    frames = video.parent / "frames"
+    count = len(list(frames.glob("frame*.png")))
+    if count and str(count) == video_stream(video).get("nb_frames"):
+        images_to_video(frames, out.name, probe_fps(video), crf=18)
+        if has_audio(video):
+            silent = out.with_name(f"{out.stem}_silent.mp4")
+            out.replace(silent)
+            add_audio_to_video(silent, video, out, copy=True)
+            silent.unlink()
+        return out
+    run_ffmpeg(
+        ["ffmpeg", "-y", "-i", str(video), "-map", "0:v:0", "-map", "0:a?",
+         "-vf", "scale=in_color_matrix=bt601:in_range=tv:out_color_matrix=bt709"
+         ":out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv420p",
+         "-c:v", "libx264", "-preset", "medium", "-crf", "14", *BT709_TAGS,
+         "-c:a", "copy", "-movflags", "+faststart", str(out)],
+        f"correct the colours of {video.name}",
+    )  # fmt: skip
+    return out
+
+
 def video_bitrate(video: Path) -> int:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0",
@@ -530,6 +585,53 @@ def probe(video: Path):
     return summary, problems
 
 
+def check_ready(video: Path, script: Path):
+    """
+    (problems, warnings) that make a valid video the wrong one to post: made from an
+    older version of its script, a low-fps preview, or without its soundtrack.
+    """
+    problems, warnings = [], []
+    fps = float(Fraction(probe_fps(video)))
+    if abs(fps - 60) > 0.01:
+        problems.append(f"{fps:g} fps, not 60 (a preview?)")
+    if not has_audio(video):
+        problems.append("no soundtrack")
+    changed = changed_since_render(video.parent, script)
+    if changed is None:
+        if script.stat().st_mtime > video.stat().st_mtime:
+            warnings.append(
+                f"{script.name} was saved after this video was made, and the video is too "
+                "old to say what changed: check that it shows the current version"
+            )
+        return problems, warnings
+    stale, unclear = changed
+    if stale:
+        problems.append(f"script changed since the render ({', '.join(stale)})")
+    if unclear:
+        warnings.append(
+            f"changed after the frames were rendered: {', '.join(unclear)}. Fine if that "
+            "only affects the music, otherwise render again"
+        )
+    return problems, warnings
+
+
+def has_audio(video: Path) -> bool:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a",
+         "-show_entries", "stream=index", "-of", "csv=p=0", str(video)],
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    return bool(out.stdout.strip())
+
+
+def reel_paths(script: Path):
+    """The output folder's name and the video `main.py` makes from `script`: the module
+    path minus its top package (lab/2026/1212_orion.py -> 20261212_orion), so a variant
+    script posts its own render."""
+    name = "".join(script.relative_to(ROOT).with_suffix("").parts[1:])
+    return name, ROOT / "outputs" / name / f"{name}.mp4"
+
+
 # --- main ---------------------------------------------------------------------------------
 
 
@@ -550,7 +652,7 @@ def main():
     )
     parser.add_argument("--dry-run", action="store_true", help="checks only, no upload")
     parser.add_argument(
-        "--force", action="store_true", help=f"post even if not '{READY}'"
+        "--force", action="store_true", help=f"post even if not '{READY}', outdated, not 60 fps or silent"
     )
     parser.add_argument(
         "--check", action="store_true", help="verify the token and exit"
@@ -582,10 +684,7 @@ def main():
     _, cells = schedule_row(date)
     title, status = cells[-2], cells[-1]
     script = ROOT / cells[-3].strip("`")
-    # main.py's output folder: the module path minus its top package (lab/2026/1212_orion.py
-    # -> 20261212_orion), so a variant script posts its own render.
-    name = "".join(script.relative_to(ROOT).with_suffix("").parts[1:])
-    video = ROOT / "outputs" / name / f"{name}.mp4"
+    _, video = reel_paths(script)
     logger.info(f"{date} {title or '(untitled)'}: status '{status}'")
 
     if status == "posted":
@@ -600,6 +699,14 @@ def main():
     caption = caption_for(script)
     summary, problems = probe(video)
     problems += check_caption(caption)
+    not_ready, warnings = check_ready(video, script)
+    if args.force:
+        warnings += not_ready
+    else:
+        problems += [f"{p} (--force to post anyway)" for p in not_ready]
+    recolour = has_old_colours(video)
+    if recolour:
+        warnings.append("older encode: its colours are corrected in a copy when posting")
     extra = {}
     cover = args.cover_seconds
     if cover is None:
@@ -622,12 +729,16 @@ def main():
         f"Cover: {f'{cover:g} s' if cover is not None else 'Instagram default'} | "
         f"collaborators: {', '.join('@' + c for c in collab) or 'none'}"
     )
+    for warning in warnings:
+        logger.warning(warning)
     if problems:
         raise SystemExit("Not postable: " + "; ".join(problems))
     if args.dry_run:
         logger.success("Dry run OK, nothing uploaded")
         return
 
+    if recolour:
+        video = colour_corrected(video)
     media_id, permalink = client(env).publish_reel(video, caption, extra)
     set_status(date, "posted")
     logger.success(

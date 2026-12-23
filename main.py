@@ -81,6 +81,7 @@ def main():
         hdr=args.hdr,
         audio_only=args.audio_only,
         audio_seed=args.audio_seed,
+        script=sys.modules[args.script].__file__,
     )
     try:
         func(settings)

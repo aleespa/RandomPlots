@@ -29,6 +29,7 @@ import cv2
 import numpy as np
 from loguru import logger
 
+from common.render_record import record_hook
 from common.technology import images_to_video
 from common.video import (
     FPS,
@@ -175,6 +176,7 @@ def apply(date: dt.date):
     if result.returncode != 0:
         raise SystemExit(f"ffmpeg mux failed:\n{result.stderr[-2000:]}")
     muxed.replace(final)
+    record_hook(out, ROOT / "lab" / f"{date:%Y}" / f"{date:%m%d}.py")
     logger.success(f"{date}: hook drawn on {n} frames -> {final.relative_to(ROOT)}")
 
 

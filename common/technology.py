@@ -1,9 +1,52 @@
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 from loguru import logger
+
+
+# PNG frames are full-range sRGB. Say how they become YUV, and label the file with it:
+# left alone, ffmpeg uses the SD matrix (BT.601) and writes no tags, and players that
+# assume the HD one (BT.709) for a 1080p video show shifted colours.
+BT709_FILTER = (
+    "scale=in_range=pc:out_range=tv:out_color_matrix=bt709"
+    ":flags=bicubic+accurate_rnd+full_chroma_int,format=yuv420p"
+)
+BT709_TAGS = [
+    "-colorspace", "bt709",
+    "-color_primaries", "bt709",
+    "-color_trc", "bt709",
+    "-color_range", "tv",
+]  # fmt: skip
+
+
+def run_ffmpeg(command, what):
+    """Run an ffmpeg command; raise with the end of its log if it fails."""
+    result = subprocess.run(
+        command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"ffmpeg failed to {what}:\n{result.stderr[-2000:]}")
+
+
+def numbered_frames(image_folder: Path):
+    """
+    The PNGs of a frames folder, sorted. Raises if there are none, or if a number is
+    missing: ffmpeg stops at the first gap, which would silently cut the video short.
+    """
+    images = sorted(
+        img for img in os.listdir(image_folder) if img.lower().endswith(".png")
+    )
+    if not images:
+        raise FileNotFoundError(f"No PNG frames in {image_folder}")
+    matches = (re.fullmatch(r"frame(\d+)\.png", img) for img in images)
+    numbers = sorted(int(m[1]) for m in matches if m)
+    if numbers and numbers[-1] - numbers[0] + 1 != len(numbers):
+        gap = next(n + 1 for n, m in zip(numbers, numbers[1:]) if m != n + 1)
+        raise FileNotFoundError(f"frame{gap:04d}.png is missing from {image_folder}")
+    return images
 
 
 def has_nvidia_gpu():
@@ -45,12 +88,7 @@ def images_to_video(image_folder: Path, video_name, fps, crf: int = 0):
             codec_options = ['-crf', str(crf), '-preset', 'medium']
 
     # Sort images
-    images = [img for img in os.listdir(image_folder) if img.lower().endswith(".png")]
-    images.sort()
-
-    if not images:
-        logger.warning("No PNG images found in folder.")
-        return
+    images = numbered_frames(image_folder)
 
     first_img_name = images[0]
     name_parts = os.path.splitext(first_img_name)
@@ -63,6 +101,7 @@ def images_to_video(image_folder: Path, video_name, fps, crf: int = 0):
     # Output paths
     output_folder = image_folder.parent
     output_path = output_folder / video_name
+    encoding = output_path.with_name(output_path.stem + '.encoding.mp4')
 
     images_path = image_folder / 'frame%04d.png'
 
@@ -73,15 +112,14 @@ def images_to_video(image_folder: Path, video_name, fps, crf: int = 0):
         '-i', images_path.absolute().__str__(),
         '-c:v', codec,
         *codec_options,
-        '-pix_fmt', 'yuv420p',   # H.264 standard format, widely supported on Windows
-        output_path.absolute().__str__(),
+        '-vf', BT709_FILTER,   # yuv420p: the H.264 format every player supports
+        *BT709_TAGS,
+        '-movflags', '+faststart',
+        encoding.absolute().__str__(),
     ]
-    result = subprocess.run(
-        ffmpeg_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
-    )
-    if result.returncode != 0:
-        logger.error(f"FFmpeg error:\n{result.stderr}")
-
+    # Under its own name only once complete: a stopped encode never looks like a video.
+    run_ffmpeg(ffmpeg_cmd, f"encode {output_path.name}")
+    os.replace(encoding, output_path)
     logger.success(f"Video saved to {output_path}")
 
 
@@ -100,13 +138,7 @@ def images_to_hdr_video(
     delivery file; genuine additional highlight latitude requires an HDR-aware
     renderer upstream of this function.
     """
-    images = sorted(
-        img for img in os.listdir(image_folder) if img.lower().endswith(".png")
-    )
-    if not images:
-        logger.warning("No PNG images found in folder.")
-        return
-
+    numbered_frames(image_folder)
     output_path = image_folder.parent / video_name
     images_path = image_folder / "frame%04d.png"
 
@@ -155,21 +187,17 @@ def images_to_hdr_video(
         "+faststart",
         output_path.absolute().__str__(),
     ]
-    result = subprocess.run(
-        ffmpeg_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
-    )
-    if result.returncode != 0:
-        logger.error(f"FFmpeg HDR error:\n{result.stderr}")
-        return
-
+    run_ffmpeg(ffmpeg_cmd, f"encode {output_path.name}")
     logger.success(f"HDR video saved to {output_path}")
 
 def add_audio_to_video(
-    video_path: Path, audio_path: Path, output_path: Path = None, bitrate: str = "256k"
+    video_path: Path, audio_path: Path, output_path: Path = None, bitrate: str = "256k",
+    copy: bool = False,
 ):
     """
     Mux a WAV soundtrack into an MP4 (video stream copied), writing
-    `output_path`, or replacing `video_path` in place when that is None.
+    `output_path`, or replacing `video_path` in place when that is None. With
+    `copy=True`, `audio_path` is a finished video whose AAC track is copied as is.
     """
     output_path = output_path or video_path
     muxed = output_path.with_name(output_path.stem + ".muxing.mp4")
@@ -181,18 +209,12 @@ def add_audio_to_video(
         "-map", "0:v:0",
         "-map", "1:a:0",
         "-c:v", "copy",
-        "-c:a", "aac",
-        "-b:a", bitrate,
+        *(["-c:a", "copy"] if copy else ["-c:a", "aac", "-b:a", bitrate]),
         "-shortest",
         "-movflags", "+faststart",
         str(muxed.absolute()),
     ]
-    result = subprocess.run(
-        ffmpeg_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
-    )
-    if result.returncode != 0:
-        logger.error(f"FFmpeg audio mux error:\n{result.stderr}")
-        return
+    run_ffmpeg(ffmpeg_cmd, f"add the soundtrack to {output_path.name}")
     os.replace(muxed, output_path)
     logger.success(f"Soundtrack added: {output_path}")
 

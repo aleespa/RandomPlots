@@ -367,7 +367,10 @@ if __name__ == "__main__":
   `common.video.latex_mask(tex, size)` (matplotlib mathtext, no TeX install needed) and
   composited with `blit_mask`, built once outside the frame function. Formulas in real
   maths notation (`\frac`, `\sin`, `\cdots`), words in `\mathrm{...}`. Never PIL/DejaVu or
-  `cv2.putText`. Example: `lab/2026/1201.py`.
+  `cv2.putText`. Example: `lab/2026/1201.py`. For text over a picture use `common.text`
+  instead of writing your own halo or digits: `Text` is a line on a soft dark halo, `Counter`
+  a running number with thousands separators, and both raise when too wide for the frame.
+  Scripts up to Feb 2027 carry private copies; leave those alone.
 - **Opening hook**: every Reel defines `HOOK` (the line), `HOOK_Y` and `HOOK_COLOUR` at the
   top and calls `render_frames(..., hook=HOOK, hook_y=HOOK_Y, hook_colour=HOOK_COLOUR)`.
   The hook is drawn after `render`, fully visible from frame 0, held 2.5 s, faded over 0.5 s,
@@ -577,7 +580,18 @@ afterwards with `Remove-Item Env:RP_FPS`.
 
    (PowerShell: `Measure-Command { uv run python main.py lab.<YYYY>.<MMDD> --seed 42 }`.)
 
-3. **Probe the MP4.** Expect `r_frame_rate=60/1`, `nb_frames=900`, 1080×1920, `duration=15`:
+3. **Check the video.** One command does the measurable part of steps 3, 4 and 8 and draws
+   the contact sheet for step 5; add `--name preview` to check a preview:
+
+   ```bash
+   uv run python -m tools.check_reel <YYYY>-<MM>-<DD>
+   ```
+
+   Fix what it reports, then open `outputs/<YYYYMMDD>/<YYYYMMDD>_check.png`. It can't judge
+   text: look for lines that overlap, cover the subject, or sit in the red areas Instagram
+   covers. The rest of this step, and steps 4 and 8, are the same checks by hand.
+
+   Expect `r_frame_rate=60/1`, `nb_frames=900`, 1080×1920, `duration=15`:
 
    ```bash
    ls outputs/<YYYYMMDD>/frames | wc -l

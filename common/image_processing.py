@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 from numpy.random import Generator
 
+from common.render_record import definitions, record_render, record_soundtrack
 from common.technology import images_to_video
 
 if TYPE_CHECKING:
@@ -24,7 +25,8 @@ class ImageProcessingSettings:
     rng: Generator
 
     def __init__(
-        self, seed=0, filename=None, hdr=False, audio_only=None, audio_seed=None
+        self, seed=0, filename=None, hdr=False, audio_only=None, audio_seed=None,
+        script=None,
     ):
         """
         `audio_only`: None for a normal run, which clears the output folder. A
@@ -36,7 +38,12 @@ class ImageProcessingSettings:
         `audio_rng` is the soundtrack's own generator, seeded by `audio_seed`
         (default: `seed`), so the music can be re-rolled without touching the
         picture.
+
+        `script` is the figure's own file (`main.py` passes it); `save_video` then
+        records which version of it the video shows, see `common.render_record`.
         """
+        # Read now, not when the render ends: the file may be edited meanwhile.
+        self.definitions = definitions(Path(script)) if script else None
         self.filename = filename or datetime.now().strftime('%Y-%m-%d_%H-%M-%S-%f')
         self.seed = seed
         self.rng = np.random.default_rng(seed=seed)
@@ -123,6 +130,8 @@ class ImageProcessingSettings:
             if audio is not None:
                 os.replace(folder / video_name, silent)
         if audio is None:
+            if self.definitions:
+                record_render(folder, self.definitions)
             return
 
         from common.audio import SAMPLE_RATE, spectrogram_png, write_wav
@@ -135,6 +144,10 @@ class ImageProcessingSettings:
         spectrogram_png(folder / f'{self.filename}{suffix}_spectrogram.png', audio, sr)
         output = folder / video_name.replace('.mp4', f'{suffix}.mp4')
         add_audio_to_video(silent, wav_path, output)
+        if self.definitions and not self.audio_only:
+            record_render(folder, self.definitions)
+        elif self.definitions and not self.audio_tag:
+            record_soundtrack(folder, self.definitions)
 
     def images_to_video(self, fps=30):
         """

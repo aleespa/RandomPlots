@@ -73,6 +73,7 @@ uv run python -m tools.post_reel 2026-11-21 --cover-seconds 12 --collab name  # 
 uv run python -m tools.post_image lab.2026.1123_fibonacci --dry-run  # still image: caption + JPEG checks
 uv run python -m tools.post_image lab.2026.1123_fibonacci             # publish it as a feed post
 uv run python -m tools.post_image lab.2026.1123_fibonacci_story --story  # publish an image as a Story
+uv run python -m tools.check_reel 2026-12-29            # automatic checks + contact sheet (--name preview for a preview)
 uv run python -m tools.reel_stats --last 30      # reach/watch/shares/saves per posted Reel + follows
 uv run python -m tools.add_hook 2026-12-24 --place     # place a Reel's HOOK line, contact sheet
 uv run python -m tools.add_hook 2026-12-24             # draw HOOK onto finished frames, keep the audio
@@ -121,7 +122,11 @@ timed render and the loop-seam check.
   logs the render time. `common/gpu.py` — torch helpers (`select_device`, `gaussian_kernel`,
   `blur`, `splat`); kept separate so CPU-only videos don't import torch. New videos import these
   instead of copying them (the Sept 2026 scripts carry drifted private copies).
-- `common/technology.py` (ffmpeg encoding, GPU detection), `common/simulation.py` (`get_rng`, random
+- `common/text.py`: `Text` (LaTeX line with a halo) and `Counter` (running number) for new videos.
+- `common/render_record.py`: `main.py` runs write `<name>_render.json`, the version of the script
+  a video shows; `post_reel` refuses a video whose script changed since. Caption, comments and
+  `COVER_SECONDS` don't count as changes.
+- `common/technology.py` (ffmpeg encoding in BT.709, raises when ffmpeg fails; GPU detection), `common/simulation.py` (`get_rng`, random
   walks, brownian bridge), `common/fractal.py` (Julia set variants).
 - `colors/palettes.py` — hex palettes as module-level constants (e.g. `ECOSPL`, `TWLAGN`, `NEAURA`).
   `SUNWAV` is a list of `(hex, count)` pairs, not plain hex strings — expand it before use.

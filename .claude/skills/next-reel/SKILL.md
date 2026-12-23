@@ -53,7 +53,8 @@ strongest single concept.
 
 Once the user approves the concept, put the title in the row and set the status to `in progress`.
 Write the script at the row's path (the posting date, even if today is a different day),
-iterate with `RP_FPS=10` previews, then do the full timed render and verification.
+iterate with `RP_FPS=10` previews, then do the full timed render and verification
+(`uv run python -m tools.check_reel <date>`, then look at its contact sheet).
 
 - Set `video ok` when the user approves the picture.
 - Set `music ok` once a soundtrack is chosen (doc section "Soundtrack").
