@@ -45,6 +45,9 @@ On 2026-12-23 the Reels from 12-29 to 02-06 were reviewed. Ten had their picture
 back to `in progress` until their full video is rendered again (12-29, 01-03, 01-13, 01-20, 01-22,
 01-25, 01-27, 01-30, 02-03 and 02-06); every Reel in that range got a `COVER_SECONDS`.
 The 12-31 soundtrack is chosen (steel pans); it also needs its new video on the posting PC.
+On 2026-12-25 the slot became a Christmas special, outside the category rotation. Its Number Theory
+Reel (Euclid's Orchard) moved to the next open Number Theory slot, 2027-02-25. Its script keeps the
+name `lab/2026/1225.py`, so the finished video in `outputs/20261225/` still matches it.
 
 Status values: `todo` → `pitched` → `in progress` (picture being iterated) → `video ok`
 (picture approved) → `music ok` (soundtrack chosen) → `posted`. Fill in the title once the
@@ -172,7 +175,7 @@ counts stay balanced.
 | 2026-12-22 | Tue | Fourier & Harmonics | `lab/2026/1222.py` | The Pendulum Wave | music ok |
 | 2026-12-23 | Wed | Waves & Quantum | `lab/2026/1223.py` | Through a Wall It Can't Climb | music ok |
 | 2026-12-24 | Thu | Fractals | `lab/2026/1224.py` | The Mandelbrot Set Is Hiding Inside Itself | music ok |
-| 2026-12-25 | Fri | Number Theory | `lab/2026/1225.py` | Euclid's Orchard | music ok |
+| 2026-12-25 | Fri | Special: Christmas | `lab/2026/1225_christmas.py` | 12 Ways to Say Merry Christmas, 12 Ideas From Maths | music ok |
 | 2026-12-26 | Sat | Fluids & Flow Fields | `lab/2026/1226.py` | The Hidden Walls Inside a Flow | music ok |
 | 2026-12-27 | Sun | Tilings & Geometry | `lab/2026/1227.py` | A Triangle Folds Into a Square | music ok |
 | 2026-12-28 | Mon | Chaos & Attractors | `lab/2026/1228.py` | The Last Circle to Break | music ok |
@@ -244,7 +247,7 @@ counts stay balanced.
 | 2027-02-22 | Mon | Waves & Quantum | `lab/2027/0222.py` |  | todo |
 | 2027-02-23 | Tue | Fractals | `lab/2027/0223.py` |  | todo |
 | 2027-02-24 | Wed | AI & Machine Learning | `lab/2027/0224.py` |  | todo |
-| 2027-02-25 | Thu | Number Theory | `lab/2027/0225.py` |  | todo |
+| 2027-02-25 | Thu | Number Theory | `lab/2026/1225.py` | Euclid's Orchard | music ok |
 | 2027-02-26 | Fri | Fluids & Flow Fields | `lab/2027/0226.py` |  | todo |
 | 2027-02-27 | Sat | Machine Proofs | `lab/2027/0227.py` |  | todo |
 | 2027-02-28 | Sun | Tilings & Geometry | `lab/2027/0228.py` |  | todo |
