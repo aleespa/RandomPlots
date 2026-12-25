@@ -1,32 +1,31 @@
 """
-Merry Christmas in 12 Languages
+Every Merry Christmas Is a Sum of Circles
 
-One set of 4,000 lights writes Merry Christmas in English, Spanish, Japanese, French,
-Arabic, German, Hindi, Italian, Ukrainian, Chinese, Portuguese and Korean, then
-flows back to the start. No light is ever added or removed.
+Merry Christmas in 12 languages, and every letter is a Fourier series: circles riding
+on circles, each spinning at a whole-number speed, with a pen of light on the last one.
+Enough circles can draw any outline, in any alphabet.
 
-How does each light know where to go? By optimal transport, a problem Gaspard Monge
-posed in 1781 to move piles of earth with the least work. Of all the ways to
-send 4,000 lights to 4,000 new places, the computer finds the one with the smallest
-total squared distance. That is why the letters melt into each other instead of
-scattering.
+To change language, the circles are taken away, the fastest first. The letters lose
+their corners, then their shape, until two circles are left and every shape is just
+an ellipse. Then the circles of the next language join in, and the ellipses grow
+into its letters. The formula shows how many are spinning.
 
-The tune is We Wish You a Merry Christmas, and a new greeting lands every two bars.
+English, Spanish, Japanese, French, Arabic, German, Hindi, Italian, Ukrainian,
+Chinese, Portuguese and Korean. Which one is missing?
 
-Which language is missing? Write yours in the comments.
+The tune is We Wish You a Merry Christmas, synthesized in NumPy.
 
-Made with Python, NumPy, SciPy, Numba & OpenCV. Sound synthesized in NumPy.
-#optimaltransport #merrychristmas #mathart #generativeart #randomplots
+Made with Python, NumPy, SciPy & OpenCV.
+#fourierseries #merrychristmas #mathart #generativeart #randomplots
 """
 
 import gc
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
 import numpy as np
 from loguru import logger
-from numba import njit
+from scipy.optimize import linear_sum_assignment
 from scipy.spatial import cKDTree
 
 from common import audio
@@ -37,6 +36,7 @@ from common.video import (
     WIDTH,
     frame_count,
     hex_to_bgr,
+    latex_mask,
     render_frames,
     smoothstep,
 )
@@ -48,16 +48,27 @@ STEP = 5.0 / 3.0  # seconds per language (two bars of a carol in 3/4 at 216 BPM)
 LANGUAGES = 12
 DURATION = STEP * LANGUAGES  # 20 s
 FRAME_COUNT = frame_count(DURATION)
-HOLD = 0.68  # s a greeting stands still before its lights leave
-STAGGER = 0.22  # s between the first and the last light to leave (a left-right sweep)
+HOLD = 0.5  # s a greeting stands complete; the rest of STEP is the morph
 
 # --- The greetings ------------------------------------------------------------------
 LETTERS = Path(__file__).with_suffix(".npz")  # drawn by tools.christmas_letters
 LIGHTS = 4000
-AUCTION_EPS = 2000.0, 0.2  # px²: first and last bid increment (see transport)
 RELAXATIONS = 25  # Lloyd steps that spread the lights evenly over the letters
 TEXT_Y = 720  # px: centre of the greeting
 LABEL_Y = 1060  # px: centre of the language's name
+
+# --- The Fourier series ---------------------------------------------------------------
+SAMPLES = 2048  # points along every outline
+HARMONICS = 400  # circles per direction of rotation in a complete outline
+FILL_FROM = 0.80  # the lights inside the letters fade in over the last part of the sum
+EPICYCLES = 9  # circles drawn per outline, slowest first
+MIN_RADIUS = 2.5  # px: smaller circles are not drawn
+PEN_TURNS = 1.5  # turns of every pen during one morph
+PEN_TAIL = 0.07  # length of the pen's bright tail, in turns
+LINE_GAIN, PEN_GAIN = 0.32, 2.2  # brightness of the outline, and of the pen on top
+LINE_COLOUR, PEN_COLOUR = "#ffc861", "#fff4d8"
+CIRCLE_COLOUR, CIRCLE_GAIN = "#8fd0ff", 0.7
+FORMULA_SIZE = 46
 
 # --- Sound: We Wish You a Merry Christmas, traditional, in G ---------------------------
 SOUND = "music_box"  # a key of SOUNDS; an --audio-only tag naming one overrides it
@@ -125,8 +136,6 @@ LABEL_COLOUR = "#e8eef8"
 CORE_SIGMA = 1.55  # px: radius of one light
 CORE_GAIN = 27.0
 BLOOMS = [(7, 4.0), (38, 6.5)]  # (sigma in px, gain) of the glow around the lights
-TRAIL = 5  # positions per frame along a light's path (motion blur)
-SHUTTER = 1.0 / 40  # s covered by them
 REFLECTION = 0.5
 SNOWLIGHT = 2.6  # how strongly the greeting lights up the snow below it
 STARS = 420
@@ -147,48 +156,60 @@ def spread_points(mask, count, rng):
     return points
 
 
-@njit(nogil=True, cache=True, fastmath=True)
-def transport(a, b, eps_start, eps_end):
+def outlines(mask, corner):
     """
-    The order of `b` that minimises the summed squared distance from `a`, by Bertsekas'
-    auction with ε-scaling: every light bids for the place it values most, raising its
-    price, until all are settled. The mean squared distance is within `eps_end` px² of
-    the optimum. (Same answer as scipy's linear_sum_assignment, far sooner.)
+    The closed outlines of a greeting as Fourier coefficients: a complex array (outline,
+    SAMPLES) in FFT order, z(θ) = Σ c_n e^{inθ}, and whether each one is a hole. Every
+    outline is sampled evenly along its length and runs the same way round.
     """
-    n = len(a)
-    price = np.zeros(n)
-    place = np.empty(n, np.int64)  # light -> place
-    owner = np.empty(n, np.int64)  # place -> light
-    queue = np.empty(n, np.int64)
-    eps = eps_start
-    while True:
-        place[:] = -1
-        owner[:] = -1
-        queue[:] = np.arange(n)
-        waiting = n
-        while waiting > 0:
-            waiting -= 1
-            i = queue[waiting]
-            x, y = a[i, 0], a[i, 1]
-            best, second, j = np.inf, np.inf, -1
-            for k in range(n):
-                dx, dy = x - b[k, 0], y - b[k, 1]
-                value = dx * dx + dy * dy + price[k]
-                if value < second:
-                    if value < best:
-                        second, best, j = best, value, k
-                    else:
-                        second = value
-            price[j] += second - best + eps
-            if owner[j] >= 0:
-                place[owner[j]] = -1
-                queue[waiting] = owner[j]
-                waiting += 1
-            owner[j] = i
-            place[i] = j
-        if eps <= eps_end:
-            return place
-        eps = max(eps / 5.0, eps_end)
+    zoom = 4
+    big = cv2.resize(mask, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC)
+    big = np.pad(cv2.GaussianBlur(big, (0, 0), 2.0), 4)
+    ink = (big > 127).astype(np.uint8)
+    found, tree = cv2.findContours(ink, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    series, holes = [], []
+    for contour, (_, _, _, parent) in zip(found, tree[0]):
+        if cv2.contourArea(contour) < 30 * zoom**2:
+            continue
+        z = contour[:, 0, 0] + 1j * contour[:, 0, 1]
+        z = (z - 4 * (1 + 1j) + 0.5) / zoom + complex(*corner)
+        if np.sum((np.conj(z) * np.roll(z, -1)).imag) < 0:
+            z = z[::-1]
+        closed = np.append(z, z[0])
+        along = np.concatenate([[0], np.cumsum(np.abs(np.diff(closed)))])
+        z = np.interp(np.arange(SAMPLES) / SAMPLES * along[-1], along, closed)
+        series.append(np.fft.fft(z) / SAMPLES)
+        holes.append(parent >= 0)
+    return np.array(series), np.array(holes)
+
+
+def pair_up(a, holes_a, b, holes_b):
+    """
+    Which outline turns into which, by least total cost. Every outline of both greetings
+    is used; where one side has fewer, some of its outlines split in two or more.
+    """
+    if len(a) > len(b):
+        j, i = pair_up(b, holes_b, a, holes_a)
+        return i, j
+    copies = int(np.ceil(len(b) / len(a)))
+    distance = np.abs(a[:, None, 0] - b[None, :, 0])
+    size = np.abs(np.abs(a[:, None, 1]) - np.abs(b[None, :, 1]))
+    cost = (distance + size + 60 * (holes_a[:, None] != holes_b[None])) ** 2
+    tiled = np.concatenate([cost + (c > 0) * 1e9 for c in range(copies)])
+    rows, cols = linear_sum_assignment(tiled)
+    return rows % len(a), cols
+
+
+def align(a, b):
+    """
+    Start `b` at the point of its outline that makes its ellipse (n = ±1) closest to the
+    ellipse of `a`, so that the morph doesn't spin it.
+    """
+    n = np.fft.fftfreq(SAMPLES, 1 / SAMPLES)
+    phi = np.linspace(0, 2 * np.pi, 720, endpoint=False)
+    gap = np.abs(a[1] - b[1] * np.exp(1j * phi)) ** 2
+    gap += np.abs(a[-1] - b[-1] * np.exp(-1j * phi)) ** 2
+    return b * np.exp(1j * n * phi[np.argmin(gap)])
 
 
 def splat(px, py, colours, height, width):
@@ -372,59 +393,51 @@ def soundtrack(sound, rng):
 
 def generate(settings: ImageProcessingSettings = None):
     """
-    A loop through LANGUAGES greetings, each written by the same LIGHTS points.
+    A loop through LANGUAGES greetings whose letters are truncated Fourier series.
 
-    Points: each greeting is a mask (LETTERS); Lloyd relaxation spreads the points evenly
-    over its ink. Morph: consecutive greetings A and B are matched by the assignment
-    that minimises Σ|a_i - b_σ(i)|², i.e. discrete optimal transport (auction), and each
-    light moves on the straight segment a_i → b_σ(i) (displacement interpolation) with a
-    smootherstep in time, leaving up to STAGGER s later the further right it starts.
-    The composition of the twelve matchings need not be the identity, so on the last
-    morph the lights land on the points of frame 0 in another order; the points
-    coincide, and each light's colour and twinkle cross-fade on that morph to those of
-    the light that opens the loop there, which closes it exactly.
+    Outlines: every closed outline of a greeting (LETTERS), sampled evenly along its
+    length, is z(θ) = Σ c_n e^{inθ}, the path of a pen on circles of radius |c_n| turning
+    n times. Consecutive greetings A and B have their outlines paired by least cost.
 
-    Render: lights are additive in linear light, splatted bilinearly at TRAIL positions
-    within the shutter, blurred into discs, plus blooms at quarter size. The lake is the
-    scene above HORIZON mirrored through a remap whose ripples have integer cycles.
-    Stars twinkle, snow falls and wraps with integer cycles per loop. Every frame is a
+    Morph: the sum keeps |n| ≤ N. N falls from HARMONICS to 1, evenly in log N with a
+    rest at 1, using A's coefficients, and climbs back using B's. With N = 1 an outline
+    is exactly an ellipse, c_0 + c_1 e^{iθ} + c_-1 e^{-iθ}; around that moment these three
+    coefficients slide from A to B. A harmonic enters or leaves by scaling its radius.
+
+    Render: outlines are dense additive points whose brightness is set per unit length,
+    with a bright tail behind each pen, plus the first EPICYCLES circles of each. When
+    the sum is nearly complete, LIGHTS points spread by Lloyd relaxation fill the ink.
+    The lake is the scene above HORIZON mirrored through a remap whose ripples have
+    integer cycles; stars and snow also have integer cycles per loop. Every frame is a
     pure function of t, so frames render on the thread pool.
     """
     settings = settings or ImageProcessingSettings(1)
     rng = settings.rng
 
-    # --- Points and matchings ---
+    # --- Outlines, their pairs, and the lights inside ---
     letters = np.load(LETTERS)
     codes = [str(c) for c in letters["order"]]
     assert len(codes) == LANGUAGES
-    points = []
+    points, series = [], []
     for code in codes:
         mask = letters[f"{code}_text"]
         corner = [(WIDTH - mask.shape[1]) / 2, TEXT_Y - mask.shape[0] / 2]
         points.append(spread_points(mask, LIGHTS, rng) + corner)
-    with ThreadPoolExecutor() as pool:  # each pair of languages on its own thread
-        orders = list(
-            pool.map(
-                lambda k: transport(
-                    points[k], points[(k + 1) % LANGUAGES], *AUCTION_EPS
-                ),
-                range(LANGUAGES),
-            )
-        )
-    path, landing = [points[0]], np.arange(LIGHTS)
-    for k, order in enumerate(orders):  # follow every light through all the greetings
-        landing = order[landing]
-        path.append(points[(k + 1) % LANGUAGES][landing])
-    path = np.stack(path)  # (LANGUAGES + 1, LIGHTS, 2)
-    moved = np.linalg.norm(np.diff(path, axis=0), axis=2)
-    logger.info(
-        f"Mean flight per morph {moved.mean():.0f} px, longest {moved.max():.0f}"
-    )
+        series.append(outlines(mask, corner))
+    morphs = []  # (coefficients of A, of B, brightness share of A, of B) per pair
+    for k in range(LANGUAGES):
+        (a, holes_a), (b, holes_b) = series[k], series[(k + 1) % LANGUAGES]
+        i, j = pair_up(a, holes_a, b, holes_b)
+        target = np.array([align(a[p], b[q]) for p, q in zip(i, j)])
+        morphs.append((a[i], target, 1 / np.bincount(i)[i], 1 / np.bincount(j)[j]))
+    logger.info(f"Outlines per greeting: {[len(s[0]) for s in series]}")
+    order_n = np.abs(np.fft.fftfreq(SAMPLES, 1 / SAMPLES))
+    theta = np.arange(SAMPLES) / SAMPLES  # in turns
+    epicycles = [n for m in range(1, EPICYCLES) for n in (m, -m)][:EPICYCLES]
 
     shares = np.array([share for _, share in LIGHT_COLOURS])
     palette = np.array([linear(c) for c, _ in LIGHT_COLOURS])
     colours = palette[rng.choice(len(palette), LIGHTS, p=shares / shares.sum())]
-    # light k of frame 0 sits at points[0][k]; twinkle likewise belongs to the light
     twinkle_rate = rng.integers(8, 26, LIGHTS)
     twinkle_phase = rng.uniform(0, 2 * np.pi, LIGHTS)
 
@@ -456,38 +469,90 @@ def generate(settings: ImageProcessingSettings = None):
     ice = linear("#274a66") * 0.35
     dither = rng.uniform(-0.7, 0.7, (HEIGHT, WIDTH, 1)).astype(np.float32)
 
-    flight = STEP - HOLD - STAGGER
+    line_ink, pen_ink = linear(LINE_COLOUR), linear(PEN_COLOUR)
+    circle_ink = linear(CIRCLE_COLOUR) * CIRCLE_GAIN
 
-    def state(seconds, inks):
-        """Positions of the lights and their colours, handed over on the last morph."""
-        seconds = seconds % DURATION
-        k = min(int(seconds / STEP), LANGUAGES - 1)
-        a, b = path[k], path[k + 1]
-        delay = STAGGER * a[:, 0] / WIDTH
-        s = np.clip((seconds - k * STEP - HOLD - delay) / flight, 0, 1)
-        e = (s**3 * (s * (6 * s - 15) + 10))[:, None]
-        if k == LANGUAGES - 1:
-            inks = inks + (inks[landing] - inks) * e
-        return a + (b - a) * e, inks
+    def progress(seconds):
+        """Greeting k, morph position m in [0, 1], log N / log HARMONICS, and N."""
+        k, u = divmod(seconds, STEP)
+        m = np.clip((u - HOLD) / (STEP - HOLD), 0, 1)
+        level = float(smoothstep(abs(2 * m - 1)))
+        return int(k) % LANGUAGES, m, level, HARMONICS**level
+
+    def formula(count):
+        tex = rf"$\sum_{{|n|\,\leq\,{count}}}\ c_n\,e^{{in\theta}}$"
+        return latex_mask(tex, FORMULA_SIZE)
+
+    shown = {
+        round(progress(frame / FRAME_COUNT * DURATION)[3])
+        for frame in range(FRAME_COUNT)
+    }
+    formulas = {} if settings.audio_only else {n: formula(n) for n in sorted(shown)}
+    widest = max((mask.shape[1] for mask in formulas.values()), default=0)
+    formulas = {  # flush right, so c_n e^{inθ} stays put while the count changes
+        n: np.pad(mask, ((0, 0), (widest - mask.shape[1], 0)))
+        for n, mask in formulas.items()
+    }
 
     def light_layer(seconds):
+        """The outlines, their pens and the lights inside, and the epicycles (uint8)."""
         t = seconds / DURATION
-        glow = 1 + 0.35 * np.sin(2 * np.pi * twinkle_rate * t + twinkle_phase)
-        shown = [
-            state(
-                seconds + (j / (TRAIL - 1) - 0.5) * SHUTTER,
-                colours * (glow / TRAIL)[:, None],
-            )
-            for j in range(TRAIL)
-        ]
-        xy = np.concatenate([positions for positions, _ in shown])
-        inks = np.concatenate([ink for _, ink in shown])
-        return splat(xy[:, 0], xy[:, 1], inks, HORIZON, WIDTH)
+        k, m, level, count = progress(seconds)
+        a, b, share_a, share_b = morphs[k]
+        slide = float(smoothstep((m - 0.32) / 0.36))
+        keep = np.clip(count - order_n + 0.5, 0, 1)  # n = 0, ±1 are set below
+        c = (a if m < 0.5 else b) * keep
+        low = [0, 1, -1]
+        c[:, low] = a[:, low] + (b[:, low] - a[:, low]) * slide
+        share = share_a + (share_b - share_a) * slide
+        z = np.fft.ifft(c, axis=1) * SAMPLES
+
+        # Outline: brightness per unit length; the pen's tail on top, only in the morph
+        active = float(smoothstep(m / 0.12) * smoothstep((1 - m) / 0.12))
+        length = np.abs(np.roll(z, -1, 1) - np.roll(z, 1, 1)) / 2
+        pen = (PEN_TURNS * m) % 1.0
+        tail = np.exp(-((pen - theta) % 1.0) / PEN_TAIL) * active
+        weight = (length * share[:, None])[:, :, None]
+        ink = weight * (
+            LINE_GAIN * line_ink + PEN_GAIN * LINE_GAIN * tail[None, :, None] * pen_ink
+        )
+        x, y, inks = [z.real.ravel()], [z.imag.ravel()], [ink.reshape(-1, 3)]
+
+        # The lights inside the letters
+        inside = float(smoothstep((level - FILL_FROM) / (1 - FILL_FROM)))
+        if inside > 0:
+            xy = points[k if m < 0.5 else (k + 1) % LANGUAGES]
+            glow = 1 + 0.35 * np.sin(2 * np.pi * twinkle_rate * t + twinkle_phase)
+            x.append(xy[:, 0])
+            y.append(xy[:, 1])
+            inks.append(colours * (inside * glow)[:, None])
+        raw = splat(
+            np.concatenate(x), np.concatenate(y), np.concatenate(inks), HORIZON, WIDTH
+        )
+
+        # The circles that carry each pen
+        wheels = np.zeros((HORIZON, WIDTH), np.uint8)
+        if active > 0:
+            for row, s in zip(c, share):
+                tone = int(255 * active * (0.45 + 0.55 * s))
+                centre = row[0]
+                for n in epicycles:
+                    radius = abs(row[n])
+                    tip = centre + row[n] * np.exp(2j * np.pi * n * pen)
+                    if radius >= MIN_RADIUS:
+                        at = (int(centre.real * 16), int(centre.imag * 16))
+                        to = (int(tip.real * 16), int(tip.imag * 16))
+                        cv2.circle(
+                            wheels, at, int(radius * 16), tone, 2, cv2.LINE_AA, 4
+                        )
+                        cv2.line(wheels, at, to, tone, 2, cv2.LINE_AA, 4)
+                    centre = tip
+        return raw, wheels
 
     def render(frame):
         t = frame / FRAME_COUNT
         seconds = t * DURATION
-        raw = light_layer(seconds)
+        raw, wheels = light_layer(seconds)
         small = cv2.resize(raw, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
 
         # Warm light on the snow and the trees, strongest under the greeting
@@ -512,16 +577,20 @@ def generate(settings: ImageProcessingSettings = None):
             scene += gain * cv2.resize(bloom, (WIDTH, HORIZON))
         scene += CORE_GAIN * cv2.GaussianBlur(raw, (0, 0), CORE_SIGMA)
 
-        # The language's name fades with its greeting
-        k = int(seconds / STEP + 0.5 - 0.5 * HOLD / STEP)
-        since = seconds - (k * STEP + 0.5 * HOLD)  # 0 in the middle of the hold
-        alpha = 1 - smoothstep((abs(since) - 0.5 * HOLD) / 0.3)
-        if alpha > 0:
-            mask = labels[k % LANGUAGES]
-            h, w = mask.shape
-            y0, x0 = LABEL_Y - h // 2, (WIDTH - w) // 2
-            spot = scene[y0 : y0 + h, x0 : x0 + w]
-            spot += float(alpha) * mask[:, :, None] * (label_ink - spot)
+        scene += (wheels[:, :, None].astype(np.float32) / 255) * circle_ink
+
+        # The language's name under a complete greeting, the formula under a morph
+        k, m, _, count = progress(seconds)
+        name = 1 - float(smoothstep(min(m, 1 - m) / 0.13))
+        for mask, alpha in (
+            (labels[k if m < 0.5 else (k + 1) % LANGUAGES], name),
+            (formulas[round(count)], float(smoothstep((min(m, 1 - m) - 0.12) / 0.10))),
+        ):
+            if alpha > 0:
+                h, w = mask.shape
+                y0, x0 = LABEL_Y - h // 2, (WIDTH - w) // 2
+                spot = scene[y0 : y0 + h, x0 : x0 + w]
+                spot += alpha * mask[:, :, None] * (label_ink - spot)
 
         # The frozen lake: the scene mirrored, rippling more towards the viewer
         ripple = np.zeros_like(grid_d)
