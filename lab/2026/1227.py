@@ -41,7 +41,7 @@ from common.video import (
 )
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = 'A triangle that folds into a square'
+HOOK = 'A triangle that folds\ninto a square'
 HOOK_Y = 230
 HOOK_COLOUR = "#f4f0e7"
 
@@ -350,7 +350,8 @@ def generate(settings: ImageProcessingSettings = None):
             small, (WIDTH, HEIGHT), interpolation=cv2.INTER_LINEAR
         )
         blit_mask(image, top, WIDTH // 2, 170, text, 0.8, anchor="centre")
-        blit_mask(image, bottom, WIDTH // 2, HEIGHT - 300, text, 0.9, anchor="centre")
+        # Left of centre: the yellow piece swings down through x > 580 at this height.
+        blit_mask(image, bottom, 360, 1300, text, 0.9, anchor="centre")
         return np.clip(image, 0, 255).astype(np.uint8)
 
     render_frames(settings, render, FRAME_COUNT, hook=HOOK, hook_y=HOOK_Y, hook_colour=HOOK_COLOUR)

@@ -32,7 +32,7 @@ from common.music import PROGRESSIONS, STYLES, Scale
 from common.video import FPS, HEIGHT, WIDTH, frame_count, render_frames
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = 'This water has invisible walls'
+HOOK = 'This water has\ninvisible walls'
 HOOK_Y = 230
 HOOK_COLOUR = "#f4f0e7"
 

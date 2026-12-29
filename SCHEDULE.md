@@ -48,6 +48,14 @@ The 12-31 soundtrack is chosen (steel pans); it also needs its new video on the 
 On 2026-12-25 the slot became a Christmas special, outside the category rotation. Its Number Theory
 Reel (Euclid's Orchard) moved to the next open Number Theory slot, 2027-02-25. Its script keeps the
 name `lab/2026/1225.py`, so the finished video in `outputs/20261225/` still matches it.
+Nothing was posted on 2026-12-26; Euclid's Orchard went out on 12-27 and The Hidden Walls Inside a
+Flow on 12-28. On 2026-12-29 the two Reels that had not been posted (A Triangle Folds Into a Square,
+The Last Circle to Break) moved to the front of the queue from 12-29, and every Reel from there on
+moved two slots later, keeping its category and skipping the pinned New Year special on 12-31.
+2027-02-25's Number Theory slot was open again and moved with the rest (to 02-27), and the last two
+open slots (Curves & Differential Geometry, Probability & Randomness) fell off the end. Scripts and
+outputs were **not** renamed this time: from here on a finished Reel's script name is its old date,
+so always take the path from the Script column.
 
 Status values: `todo` → `pitched` → `in progress` (picture being iterated) → `video ok`
 (picture approved) → `music ok` (soundtrack chosen) → `posted`. Fill in the title once the
@@ -60,7 +68,7 @@ Each slot has a category, and its pitches stay inside that category. The categor
 in the fixed order below, so each one comes back every 15 posts (two and a half weeks) and no two
 neighbouring posts share one.
 
-**From 2027-01-10 (Q1 2027), every third post is a computing slot**, alternating 16 Machine
+**From 2027-01-12 (Q1 2027), every third post is a computing slot**, alternating 16 Machine
 Proofs and 17 AI & Machine Learning; the 15 maths categories continue in order in the other
 slots (each about every 22 days). Why: the account's four biggest Reels were all "a computer
 checked a famous result" with a concrete giant number in the title (The Proof Is 17 Million
@@ -165,125 +173,124 @@ counts stay balanced.
 | 2026-12-12 | Sat | Chaos & Attractors | `lab/2026/1212_orion.py` | Orion Always Comes Back | posted |
 | 2026-12-13 | Sun | Special: Roman Space Telescope | `lab/2026/1213.py` | 651 Million Pixels of Galaxies | posted |
 | 2026-12-14 | Mon | Graphs & Networks | `lab/2026/1214.py` | The Knight's Tour | posted |
-| 2026-12-15 | Tue | Complex Analysis | `lab/2026/1215_phone.py` | A Phone Inside Itself | music ok |
+| 2026-12-15 | Tue | Complex Analysis | `lab/2026/1215_phone.py` | A Phone Inside Itself | posted |
 | 2026-12-16 | Wed | Cellular Automata | `lab/2026/1216.py` | Langton's Ant | posted |
 | 2026-12-17 | Thu | Curves & Differential Geometry | `lab/2026/1217.py` | A Square Wheel That Rolls Smoothly | posted |
 | 2026-12-18 | Fri | Probability & Randomness | `lab/2026/1218.py` | Three Answers to One Probability Question | posted |
-| 2026-12-19 | Sat | Topology & Higher Dimensions | `lab/2026/1219.py` | Cut a Möbius Strip in Half | music ok |
-| 2026-12-20 | Sun | Pattern Formation | `lab/2026/1220.py` | Spiral Arms Are a Traffic Jam | music ok |
-| 2026-12-21 | Mon | Optics & Billiards | `lab/2026/1221.py` | The Lines at the Bottom of a Pool | music ok |
-| 2026-12-22 | Tue | Fourier & Harmonics | `lab/2026/1222.py` | The Pendulum Wave | music ok |
-| 2026-12-23 | Wed | Waves & Quantum | `lab/2026/1223.py` | Through a Wall It Can't Climb | music ok |
-| 2026-12-24 | Thu | Fractals | `lab/2026/1224.py` | The Mandelbrot Set Is Hiding Inside Itself | music ok |
-| 2026-12-25 | Fri | Special: Christmas | `lab/2026/1225_christmas.py` | 12 Ways to Say Merry Christmas, 12 Ideas From Maths | music ok |
-| 2026-12-26 | Sat | Fluids & Flow Fields | `lab/2026/1226.py` | The Hidden Walls Inside a Flow | music ok |
-| 2026-12-27 | Sun | Tilings & Geometry | `lab/2026/1227.py` | A Triangle Folds Into a Square | music ok |
-| 2026-12-28 | Mon | Chaos & Attractors | `lab/2026/1228.py` | The Last Circle to Break | music ok |
-| 2026-12-29 | Tue | Graphs & Networks | `lab/2026/1229.py` | Six Degrees of Separation | in progress |
-| 2026-12-30 | Wed | Complex Analysis | `lab/2026/1230.py` | Why e^(iπ) = −1 | music ok |
-| 2026-12-31 | Thu | Special: New Year | `lab/2026/1231.py` | 2027 Is Prime | in progress |
+| 2026-12-19 | Sat | Topology & Higher Dimensions | `lab/2026/1219.py` | Cut a Möbius Strip in Half | posted |
+| 2026-12-20 | Sun | Pattern Formation | `lab/2026/1220.py` | Spiral Arms Are a Traffic Jam | posted |
+| 2026-12-21 | Mon | Optics & Billiards | `lab/2026/1221.py` | The Lines at the Bottom of a Pool | posted |
+| 2026-12-22 | Tue | Fourier & Harmonics | `lab/2026/1222.py` | The Pendulum Wave | posted |
+| 2026-12-23 | Wed | Waves & Quantum | `lab/2026/1223.py` | Through a Wall It Can't Climb | posted |
+| 2026-12-24 | Thu | Fractals | `lab/2026/1224.py` | The Mandelbrot Set Is Hiding Inside Itself | posted |
+| 2026-12-25 | Fri | Special: Christmas | `lab/2026/1225_christmas.py` | 12 Ways to Say Merry Christmas, 12 Ideas From Maths | posted |
+| 2026-12-27 | Sun | Number Theory | `lab/2026/1225.py` | Euclid's Orchard | posted |
+| 2026-12-28 | Mon | Fluids & Flow Fields | `lab/2026/1226.py` | The Hidden Walls Inside a Flow | posted |
+| 2026-12-29 | Tue | Tilings & Geometry | `lab/2026/1227.py` | A Triangle Folds Into a Square | posted |
+| 2026-12-30 | Wed | Chaos & Attractors | `lab/2026/1228.py` | The Last Circle to Break | music ok |
+| 2026-12-31 | Thu | Special: New Year | `lab/2026/1231.py` | 2027 Is Prime | music ok |
 
 ## January 2027
 
 | Date | Day | Category | Script | Title | Status |
 |---|---|---|---|---|---|
-| 2027-01-01 | Fri | Cellular Automata | `lab/2027/0101.py` | A Rule That Copies Anything | music ok |
-| 2027-01-02 | Sat | Curves & Differential Geometry | `lab/2027/0102.py` | The Star Hidden in an Ellipse | music ok |
-| 2027-01-03 | Sun | Probability & Randomness | `lab/2027/0103.py` | A Drunk Man Always Finds His Way Home | in progress |
-| 2027-01-04 | Mon | Topology & Higher Dimensions | `lab/2027/0104.py` | Every Ring Is Linked to Every Other | music ok |
-| 2027-01-05 | Tue | Pattern Formation | `lab/2027/0105.py` | Why No Two Fingerprints Match | music ok |
-| 2027-01-06 | Wed | Optics & Billiards | `lab/2027/0106.py` | The Heart in Your Coffee Cup | music ok |
-| 2027-01-07 | Thu | Fourier & Harmonics | `lab/2027/0107.py` | You Hear a Note That Isn't There | music ok |
-| 2027-01-08 | Fri | Waves & Quantum | `lab/2027/0108.py` | A Rogue Wave Is Just Bad Timing | music ok |
-| 2027-01-09 | Sat | Fractals | `lab/2027/0109.py` | Fold a Strip of Paper, Get a Dragon | music ok |
-| 2027-01-10 | Sun | Machine Proofs | `lab/2027/0110.py` | It Stops After 47,176,870 Steps | music ok |
-| 2027-01-11 | Mon | Number Theory | `lab/2027/0111.py` | Every Even Number Is Two Primes (Probably) | music ok |
-| 2027-01-12 | Tue | Fluids & Flow Fields | `lab/2027/0112.py` | Every Boat Leaves a 19.47° Wake | music ok |
-| 2027-01-13 | Wed | AI & Machine Learning | `lab/2027/0113.py` | An AI Learned to Add With Five Clocks | in progress |
-| 2027-01-14 | Thu | Tilings & Geometry | `lab/2027/0114.py` | You Can't Stack Oranges Better Than This | music ok |
-| 2027-01-15 | Fri | Chaos & Attractors | `lab/2027/0115.py` | Three Stars Let Go From Rest. One Gets Thrown Out. | music ok |
-| 2027-01-16 | Sat | Machine Proofs | `lab/2027/0116.py` | Every Rubik's Cube Is 20 Moves From Solved | music ok |
-| 2027-01-17 | Sun | Graphs & Networks | `lab/2027/0117.py` | A New Road That Makes Traffic Worse | music ok |
-| 2027-01-18 | Mon | Complex Analysis | `lab/2027/0118.py` | The Reason This Series Breaks Is Imaginary | music ok |
-| 2027-01-19 | Tue | AI & Machine Learning | `lab/2027/0119.py` | An AI Found 512 Cards With No SET | music ok |
-| 2027-01-20 | Wed | Cellular Automata | `lab/2027/0120.py` | Five Cells, 1,103 Generations of Chaos | in progress |
-| 2027-01-21 | Thu | Curves & Differential Geometry | `lab/2027/0121.py` | The Fastest Way Down Isn't a Straight Line | music ok |
-| 2027-01-22 | Fri | Machine Proofs | `lab/2027/0122.py` | The Proof Is 200 Terabytes Long | in progress |
-| 2027-01-23 | Sat | Probability & Randomness | `lab/2027/0123.py` | Two of These 23 People Probably Share a Birthday | music ok |
-| 2027-01-24 | Sun | Topology & Higher Dimensions | `lab/2027/0124.py` | This Bottle Has No Inside | music ok |
-| 2027-01-25 | Mon | AI & Machine Learning | `lab/2027/0125.py` | An AI Beat a 56-Year-Old Record by One Multiplication | in progress |
-| 2027-01-26 | Tue | Pattern Formation | `lab/2027/0126.py` | Why a Snowflake's Six Arms Match | music ok |
-| 2027-01-27 | Wed | Optics & Billiards | `lab/2027/0127.py` | The Mirror Apollo 11 Left on the Moon | in progress |
-| 2027-01-28 | Thu | Machine Proofs | `lab/2027/0128.py` | Four Colours Are Enough for Any Map | music ok |
-| 2027-01-29 | Fri | Fourier & Harmonics | `lab/2027/0129.py` | Every Note Draws Its Own Picture | music ok |
-| 2027-01-30 | Sat | Waves & Quantum | `lab/2027/0130.py` | Can You Hear the Shape of a Drum? | in progress |
-| 2027-01-31 | Sun | AI & Machine Learning | `lab/2027/0131.py` | An AI Solved This Olympiad Problem in 19 Seconds | music ok |
+| 2027-01-01 | Fri | Graphs & Networks | `lab/2026/1229.py` | Six Degrees of Separation | music ok |
+| 2027-01-02 | Sat | Complex Analysis | `lab/2026/1230.py` | Why e^(iπ) = −1 | music ok |
+| 2027-01-03 | Sun | Cellular Automata | `lab/2027/0101.py` | A Rule That Copies Anything | music ok |
+| 2027-01-04 | Mon | Curves & Differential Geometry | `lab/2027/0102.py` | The Star Hidden in an Ellipse | music ok |
+| 2027-01-05 | Tue | Probability & Randomness | `lab/2027/0103.py` | A Drunk Man Always Finds His Way Home | in progress |
+| 2027-01-06 | Wed | Topology & Higher Dimensions | `lab/2027/0104.py` | Every Ring Is Linked to Every Other | music ok |
+| 2027-01-07 | Thu | Pattern Formation | `lab/2027/0105.py` | Why No Two Fingerprints Match | music ok |
+| 2027-01-08 | Fri | Optics & Billiards | `lab/2027/0106.py` | The Heart in Your Coffee Cup | music ok |
+| 2027-01-09 | Sat | Fourier & Harmonics | `lab/2027/0107.py` | You Hear a Note That Isn't There | music ok |
+| 2027-01-10 | Sun | Waves & Quantum | `lab/2027/0108.py` | A Rogue Wave Is Just Bad Timing | music ok |
+| 2027-01-11 | Mon | Fractals | `lab/2027/0109.py` | Fold a Strip of Paper, Get a Dragon | music ok |
+| 2027-01-12 | Tue | Machine Proofs | `lab/2027/0110.py` | It Stops After 47,176,870 Steps | music ok |
+| 2027-01-13 | Wed | Number Theory | `lab/2027/0111.py` | Every Even Number Is Two Primes (Probably) | music ok |
+| 2027-01-14 | Thu | Fluids & Flow Fields | `lab/2027/0112.py` | Every Boat Leaves a 19.47° Wake | music ok |
+| 2027-01-15 | Fri | AI & Machine Learning | `lab/2027/0113.py` | An AI Learned to Add With Five Clocks | in progress |
+| 2027-01-16 | Sat | Tilings & Geometry | `lab/2027/0114.py` | You Can't Stack Oranges Better Than This | music ok |
+| 2027-01-17 | Sun | Chaos & Attractors | `lab/2027/0115.py` | Three Stars Let Go From Rest. One Gets Thrown Out. | music ok |
+| 2027-01-18 | Mon | Machine Proofs | `lab/2027/0116.py` | Every Rubik's Cube Is 20 Moves From Solved | music ok |
+| 2027-01-19 | Tue | Graphs & Networks | `lab/2027/0117.py` | A New Road That Makes Traffic Worse | music ok |
+| 2027-01-20 | Wed | Complex Analysis | `lab/2027/0118.py` | The Reason This Series Breaks Is Imaginary | music ok |
+| 2027-01-21 | Thu | AI & Machine Learning | `lab/2027/0119.py` | An AI Found 512 Cards With No SET | music ok |
+| 2027-01-22 | Fri | Cellular Automata | `lab/2027/0120.py` | Five Cells, 1,103 Generations of Chaos | in progress |
+| 2027-01-23 | Sat | Curves & Differential Geometry | `lab/2027/0121.py` | The Fastest Way Down Isn't a Straight Line | music ok |
+| 2027-01-24 | Sun | Machine Proofs | `lab/2027/0122.py` | The Proof Is 200 Terabytes Long | in progress |
+| 2027-01-25 | Mon | Probability & Randomness | `lab/2027/0123.py` | Two of These 23 People Probably Share a Birthday | music ok |
+| 2027-01-26 | Tue | Topology & Higher Dimensions | `lab/2027/0124.py` | This Bottle Has No Inside | music ok |
+| 2027-01-27 | Wed | AI & Machine Learning | `lab/2027/0125.py` | An AI Beat a 56-Year-Old Record by One Multiplication | in progress |
+| 2027-01-28 | Thu | Pattern Formation | `lab/2027/0126.py` | Why a Snowflake's Six Arms Match | music ok |
+| 2027-01-29 | Fri | Optics & Billiards | `lab/2027/0127.py` | The Mirror Apollo 11 Left on the Moon | in progress |
+| 2027-01-30 | Sat | Machine Proofs | `lab/2027/0128.py` | Four Colours Are Enough for Any Map | music ok |
+| 2027-01-31 | Sun | Fourier & Harmonics | `lab/2027/0129.py` | Every Note Draws Its Own Picture | music ok |
 
 ## February 2027
 
 | Date | Day | Category | Script | Title | Status |
 |---|---|---|---|---|---|
-| 2027-02-01 | Mon | Fractals | `lab/2027/0201.py` | This Fern Is Four Lines of Maths | music ok |
-| 2027-02-02 | Tue | Number Theory | `lab/2027/0202.py` | 1729 Is Not a Dull Number | music ok |
-| 2027-02-03 | Wed | Machine Proofs | `lab/2027/0203.py` | A Sudoku Needs 17 Clues: 5,472,730,538 Grids Checked | in progress |
-| 2027-02-04 | Thu | Fluids & Flow Fields | `lab/2027/0204.py` | A Vortex Street Only Survives at 0.281 | music ok |
-| 2027-02-05 | Fri | Tilings & Geometry | `lab/2027/0205.py` | Every Triangle Hides an Equilateral Triangle | music ok |
-| 2027-02-06 | Sat | AI & Machine Learning | `lab/2027/0206.py` | This AI Image Starts as Pure Noise | in progress |
-| 2027-02-07 | Sun | Chaos & Attractors | `lab/2027/0207.py` |  | todo |
-| 2027-02-08 | Mon | Graphs & Networks | `lab/2027/0208.py` |  | todo |
-| 2027-02-09 | Tue | Machine Proofs | `lab/2027/0209.py` |  | todo |
-| 2027-02-10 | Wed | Complex Analysis | `lab/2027/0210.py` |  | todo |
-| 2027-02-11 | Thu | Cellular Automata | `lab/2027/0211.py` |  | todo |
-| 2027-02-12 | Fri | AI & Machine Learning | `lab/2027/0212.py` |  | todo |
-| 2027-02-13 | Sat | Curves & Differential Geometry | `lab/2027/0213.py` |  | todo |
-| 2027-02-14 | Sun | Probability & Randomness | `lab/2027/0214.py` |  | todo |
-| 2027-02-15 | Mon | Machine Proofs | `lab/2027/0215.py` |  | todo |
-| 2027-02-16 | Tue | Topology & Higher Dimensions | `lab/2027/0216.py` |  | todo |
-| 2027-02-17 | Wed | Pattern Formation | `lab/2027/0217.py` |  | todo |
-| 2027-02-18 | Thu | AI & Machine Learning | `lab/2027/0218.py` |  | todo |
-| 2027-02-19 | Fri | Optics & Billiards | `lab/2027/0219.py` |  | todo |
-| 2027-02-20 | Sat | Fourier & Harmonics | `lab/2027/0220.py` |  | todo |
-| 2027-02-21 | Sun | Machine Proofs | `lab/2027/0221.py` |  | todo |
-| 2027-02-22 | Mon | Waves & Quantum | `lab/2027/0222.py` |  | todo |
-| 2027-02-23 | Tue | Fractals | `lab/2027/0223.py` |  | todo |
-| 2027-02-24 | Wed | AI & Machine Learning | `lab/2027/0224.py` |  | todo |
-| 2027-02-25 | Thu | Number Theory | `lab/2026/1225.py` | Euclid's Orchard | music ok |
-| 2027-02-26 | Fri | Fluids & Flow Fields | `lab/2027/0226.py` |  | todo |
-| 2027-02-27 | Sat | Machine Proofs | `lab/2027/0227.py` |  | todo |
-| 2027-02-28 | Sun | Tilings & Geometry | `lab/2027/0228.py` |  | todo |
+| 2027-02-01 | Mon | Waves & Quantum | `lab/2027/0130.py` | Can You Hear the Shape of a Drum? | in progress |
+| 2027-02-02 | Tue | AI & Machine Learning | `lab/2027/0131.py` | An AI Solved This Olympiad Problem in 19 Seconds | music ok |
+| 2027-02-03 | Wed | Fractals | `lab/2027/0201.py` | This Fern Is Four Lines of Maths | music ok |
+| 2027-02-04 | Thu | Number Theory | `lab/2027/0202.py` | 1729 Is Not a Dull Number | music ok |
+| 2027-02-05 | Fri | Machine Proofs | `lab/2027/0203.py` | A Sudoku Needs 17 Clues: 5,472,730,538 Grids Checked | in progress |
+| 2027-02-06 | Sat | Fluids & Flow Fields | `lab/2027/0204.py` | A Vortex Street Only Survives at 0.281 | music ok |
+| 2027-02-07 | Sun | Tilings & Geometry | `lab/2027/0205.py` | Every Triangle Hides an Equilateral Triangle | music ok |
+| 2027-02-08 | Mon | AI & Machine Learning | `lab/2027/0206.py` | This AI Image Starts as Pure Noise | in progress |
+| 2027-02-09 | Tue | Chaos & Attractors | `lab/2027/0209.py` |  | todo |
+| 2027-02-10 | Wed | Graphs & Networks | `lab/2027/0210.py` |  | todo |
+| 2027-02-11 | Thu | Machine Proofs | `lab/2027/0211.py` |  | todo |
+| 2027-02-12 | Fri | Complex Analysis | `lab/2027/0212.py` |  | todo |
+| 2027-02-13 | Sat | Cellular Automata | `lab/2027/0213.py` |  | todo |
+| 2027-02-14 | Sun | AI & Machine Learning | `lab/2027/0214.py` |  | todo |
+| 2027-02-15 | Mon | Curves & Differential Geometry | `lab/2027/0215.py` |  | todo |
+| 2027-02-16 | Tue | Probability & Randomness | `lab/2027/0216.py` |  | todo |
+| 2027-02-17 | Wed | Machine Proofs | `lab/2027/0217.py` |  | todo |
+| 2027-02-18 | Thu | Topology & Higher Dimensions | `lab/2027/0218.py` |  | todo |
+| 2027-02-19 | Fri | Pattern Formation | `lab/2027/0219.py` |  | todo |
+| 2027-02-20 | Sat | AI & Machine Learning | `lab/2027/0220.py` |  | todo |
+| 2027-02-21 | Sun | Optics & Billiards | `lab/2027/0221.py` |  | todo |
+| 2027-02-22 | Mon | Fourier & Harmonics | `lab/2027/0222.py` |  | todo |
+| 2027-02-23 | Tue | Machine Proofs | `lab/2027/0223.py` |  | todo |
+| 2027-02-24 | Wed | Waves & Quantum | `lab/2027/0224.py` |  | todo |
+| 2027-02-25 | Thu | Fractals | `lab/2027/0225.py` |  | todo |
+| 2027-02-26 | Fri | AI & Machine Learning | `lab/2027/0226.py` |  | todo |
+| 2027-02-27 | Sat | Number Theory | `lab/2027/0227.py` |  | todo |
+| 2027-02-28 | Sun | Fluids & Flow Fields | `lab/2027/0228.py` |  | todo |
 
 ## March 2027
 
 | Date | Day | Category | Script | Title | Status |
 |---|---|---|---|---|---|
-| 2027-03-01 | Mon | Chaos & Attractors | `lab/2027/0301.py` |  | todo |
-| 2027-03-02 | Tue | AI & Machine Learning | `lab/2027/0302.py` |  | todo |
-| 2027-03-03 | Wed | Graphs & Networks | `lab/2027/0303.py` |  | todo |
-| 2027-03-04 | Thu | Complex Analysis | `lab/2027/0304.py` |  | todo |
-| 2027-03-05 | Fri | Machine Proofs | `lab/2027/0305.py` |  | todo |
-| 2027-03-06 | Sat | Cellular Automata | `lab/2027/0306.py` |  | todo |
-| 2027-03-07 | Sun | Curves & Differential Geometry | `lab/2027/0307.py` |  | todo |
-| 2027-03-08 | Mon | AI & Machine Learning | `lab/2027/0308.py` |  | todo |
-| 2027-03-09 | Tue | Probability & Randomness | `lab/2027/0309.py` |  | todo |
-| 2027-03-10 | Wed | Topology & Higher Dimensions | `lab/2027/0310.py` |  | todo |
-| 2027-03-11 | Thu | Machine Proofs | `lab/2027/0311.py` |  | todo |
-| 2027-03-12 | Fri | Pattern Formation | `lab/2027/0312.py` |  | todo |
-| 2027-03-13 | Sat | Optics & Billiards | `lab/2027/0313.py` |  | todo |
-| 2027-03-14 | Sun | AI & Machine Learning | `lab/2027/0314.py` |  | todo |
-| 2027-03-15 | Mon | Fourier & Harmonics | `lab/2027/0315.py` |  | todo |
-| 2027-03-16 | Tue | Waves & Quantum | `lab/2027/0316.py` |  | todo |
-| 2027-03-17 | Wed | Machine Proofs | `lab/2027/0317.py` |  | todo |
-| 2027-03-18 | Thu | Fractals | `lab/2027/0318.py` |  | todo |
-| 2027-03-19 | Fri | Number Theory | `lab/2027/0319.py` |  | todo |
-| 2027-03-20 | Sat | AI & Machine Learning | `lab/2027/0320.py` |  | todo |
-| 2027-03-21 | Sun | Fluids & Flow Fields | `lab/2027/0321.py` |  | todo |
-| 2027-03-22 | Mon | Tilings & Geometry | `lab/2027/0322.py` |  | todo |
-| 2027-03-23 | Tue | Machine Proofs | `lab/2027/0323.py` |  | todo |
-| 2027-03-24 | Wed | Chaos & Attractors | `lab/2027/0324.py` |  | todo |
-| 2027-03-25 | Thu | Graphs & Networks | `lab/2027/0325.py` |  | todo |
-| 2027-03-26 | Fri | AI & Machine Learning | `lab/2027/0326.py` |  | todo |
-| 2027-03-27 | Sat | Complex Analysis | `lab/2027/0327.py` |  | todo |
-| 2027-03-28 | Sun | Cellular Automata | `lab/2027/0328.py` |  | todo |
-| 2027-03-29 | Mon | Machine Proofs | `lab/2027/0329.py` |  | todo |
-| 2027-03-30 | Tue | Curves & Differential Geometry | `lab/2027/0330.py` |  | todo |
-| 2027-03-31 | Wed | Probability & Randomness | `lab/2027/0331.py` |  | todo |
+| 2027-03-01 | Mon | Machine Proofs | `lab/2027/0301.py` |  | todo |
+| 2027-03-02 | Tue | Tilings & Geometry | `lab/2027/0302.py` |  | todo |
+| 2027-03-03 | Wed | Chaos & Attractors | `lab/2027/0303.py` |  | todo |
+| 2027-03-04 | Thu | AI & Machine Learning | `lab/2027/0304.py` |  | todo |
+| 2027-03-05 | Fri | Graphs & Networks | `lab/2027/0305.py` |  | todo |
+| 2027-03-06 | Sat | Complex Analysis | `lab/2027/0306.py` |  | todo |
+| 2027-03-07 | Sun | Machine Proofs | `lab/2027/0307.py` |  | todo |
+| 2027-03-08 | Mon | Cellular Automata | `lab/2027/0308.py` |  | todo |
+| 2027-03-09 | Tue | Curves & Differential Geometry | `lab/2027/0309.py` |  | todo |
+| 2027-03-10 | Wed | AI & Machine Learning | `lab/2027/0310.py` |  | todo |
+| 2027-03-11 | Thu | Probability & Randomness | `lab/2027/0311.py` |  | todo |
+| 2027-03-12 | Fri | Topology & Higher Dimensions | `lab/2027/0312.py` |  | todo |
+| 2027-03-13 | Sat | Machine Proofs | `lab/2027/0313.py` |  | todo |
+| 2027-03-14 | Sun | Pattern Formation | `lab/2027/0314.py` |  | todo |
+| 2027-03-15 | Mon | Optics & Billiards | `lab/2027/0315.py` |  | todo |
+| 2027-03-16 | Tue | AI & Machine Learning | `lab/2027/0316.py` |  | todo |
+| 2027-03-17 | Wed | Fourier & Harmonics | `lab/2027/0317.py` |  | todo |
+| 2027-03-18 | Thu | Waves & Quantum | `lab/2027/0318.py` |  | todo |
+| 2027-03-19 | Fri | Machine Proofs | `lab/2027/0319.py` |  | todo |
+| 2027-03-20 | Sat | Fractals | `lab/2027/0320.py` |  | todo |
+| 2027-03-21 | Sun | Number Theory | `lab/2027/0321.py` |  | todo |
+| 2027-03-22 | Mon | AI & Machine Learning | `lab/2027/0322.py` |  | todo |
+| 2027-03-23 | Tue | Fluids & Flow Fields | `lab/2027/0323.py` |  | todo |
+| 2027-03-24 | Wed | Tilings & Geometry | `lab/2027/0324.py` |  | todo |
+| 2027-03-25 | Thu | Machine Proofs | `lab/2027/0325.py` |  | todo |
+| 2027-03-26 | Fri | Chaos & Attractors | `lab/2027/0326.py` |  | todo |
+| 2027-03-27 | Sat | Graphs & Networks | `lab/2027/0327.py` |  | todo |
+| 2027-03-28 | Sun | AI & Machine Learning | `lab/2027/0328.py` |  | todo |
+| 2027-03-29 | Mon | Complex Analysis | `lab/2027/0329.py` |  | todo |
+| 2027-03-30 | Tue | Cellular Automata | `lab/2027/0330.py` |  | todo |
+| 2027-03-31 | Wed | Machine Proofs | `lab/2027/0331.py` |  | todo |

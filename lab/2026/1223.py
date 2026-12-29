@@ -207,7 +207,7 @@ def generate(settings: ImageProcessingSettings = None):
             blit_mask(
                 image,
                 label_wall,
-                WIDTH - label_wall.shape[1] - 40,
+                WIDTH - label_wall.shape[1] - 150,
                 int(Y_WALL) - 30 - label_wall.shape[0],
                 TEXT_RGB,
                 alpha=0.85 * alpha,
@@ -227,7 +227,7 @@ def generate(settings: ImageProcessingSettings = None):
                 image,
                 label_back,
                 int(x_end),
-                int(y_back - 3 * PACKET_SD) - label_back.shape[0],
+                min(int(y_back - 3 * PACKET_SD), 1240) - label_back.shape[0],
                 TEXT_RGB,
                 alpha=alpha,
                 anchor="centre",

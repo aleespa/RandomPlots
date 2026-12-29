@@ -45,7 +45,7 @@ from common.video import (
 )
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = '15 pendulums. Nobody choreographed this.'
+HOOK = '15 pendulums.\nNobody choreographed this.'
 HOOK_Y = 230
 HOOK_COLOUR = "#f4f0e7"
 
@@ -60,12 +60,12 @@ COUNT = len(SWINGS)
 # --- Layout (px, 1x) ---------------------------------------------------------------
 SS = 2  # supersampling
 CX, AMP = 560, 400  # centre of the swings and their amplitude
-ROW_TOP, ROW_BOTTOM = 300, 1580
+ROW_TOP, ROW_BOTTOM = 300, 1290
 BOB_R = 25
 LABEL_X = 34  # the swing counts on the left
 TITLE_Y, SUBTITLE_Y = 70, 158
-FRACTION_Y, WORDS_Y = 1648, 1748
-TIMELINE_Y, TIMELINE_X = 1850, (150, 930)
+FRACTION_Y, WORDS_Y = 1345, 1445
+TIMELINE_Y, TIMELINE_X = 1540, (150, 930)
 
 # --- Motion details ----------------------------------------------------------------
 TRAIL = 0.10  # s of comet behind each bob

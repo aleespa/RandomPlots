@@ -44,8 +44,8 @@ from common.video import (
 )
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = "The stars move. The spiral doesn't."
-HOOK_Y = 230
+HOOK = "The stars move.\nThe spiral doesn't."
+HOOK_Y = 250
 HOOK_COLOUR = "#f4f0e7"
 
 DURATION = 15.0  # seconds
@@ -100,7 +100,7 @@ LABELS = (
     (r"$\mathrm{a\ traffic\ jam\ of\ stars}$", 13.3, 15.5),
 )
 LABEL_SIZE = 50
-LABEL_Y = 1560
+LABEL_Y = 1390
 LABEL_FADE = 0.35
 
 # Soundtrack.

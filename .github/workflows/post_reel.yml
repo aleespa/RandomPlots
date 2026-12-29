@@ -1,0 +1,59 @@
+# Posts the day's Reel from Google Drive; see tools/drive_queue.py.
+name: Post today's Reel
+
+on:
+  schedule:
+    # 18:07 UK time in winter, 19:07 in summer (cron is in UTC). The second run is for the days
+    # GitHub skips the first or it fails; it does nothing once the Reel is posted.
+    - cron: "7 18 * * *"
+    - cron: "7 20 * * *"
+  workflow_dispatch:
+    inputs:
+      date:
+        description: Posting date YYYY-MM-DD (empty for today)
+        default: ""
+      publish:
+        description: Really publish (off = test run)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: post-reel
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: |
+          pip install --quiet loguru
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+      - name: Post
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+          DATE: ${{ inputs.date }}
+          TEST: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
+        run: |
+          args=()
+          if [ -n "$DATE" ]; then args+=("$DATE"); fi
+          if [ "$TEST" = "true" ]; then args+=(--dry-run); fi
+          python -m tools.drive_queue post "${args[@]}"
+      - name: Mark it posted
+        run: |
+          if git diff --quiet SCHEDULE.md; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Mark today's Reel as posted" SCHEDULE.md
+          for i in 1 2 3; do git push && exit 0; git pull --rebase; done
+          exit 1

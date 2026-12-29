@@ -44,9 +44,10 @@ from common.video import (
 )
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = 'Turn up the chaos. Which circle survives?'
+HOOK = 'Turn up the chaos.\nWhich circle survives?'
 HOOK_Y = 230
 HOOK_COLOUR = "#f4f0e7"
+COUNTER_Y = 1330  # the K readout, kept above the caption/username overlay
 
 DURATION = 15.0  # seconds
 FRAME_COUNT = frame_count(DURATION)
@@ -407,12 +408,15 @@ def generate(settings: ImageProcessingSettings = None):
         crossing = np.exp(-(((t - t_break) / 0.8) ** 2))
         colour = (1 - crossing) * np.array(TEXT_RGB) + crossing * GOLD
         counter = counters[f"{k:.2f}"]
-        blit_mask(image, counter, WIDTH // 2, HEIGHT - 150, colour, anchor="centre")
+        # Above Instagram's caption area, with the hook's soft dark halo (busy sea).
+        halo = np.clip(cv2.GaussianBlur(np.pad(counter, 14), (0, 0), 7) * 2.2, 0, 1)
+        blit_mask(image, halo, WIDTH // 2, COUNTER_Y - 14, (0, 0, 0), 0.6, "centre")
+        blit_mask(image, counter, WIDTH // 2, COUNTER_Y, colour, anchor="centre")
         a, b, c, e = LABEL_TIMES
         alpha = smoothstep((t - a) / (b - a)) * (1 - smoothstep((t - c) / (e - c)))
         if alpha > 0:
             y = int(HEIGHT / 2 - seeds[frame] * SCALE) - 80
-            blit_mask(image, label, 40, y, GOLD, alpha=alpha)
+            blit_mask(image, label, 70, y, GOLD, alpha=alpha)
         image *= 1 - smoothstep((t - (DURATION - FADE)) / FADE)
         return np.clip(image * 255, 0, 255)
 

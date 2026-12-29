@@ -43,7 +43,7 @@ from common.video import (
 )
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = 'Why do pool floors have these lines?'
+HOOK = 'Why do pool floors\nhave these lines?'
 HOOK_Y = 300  # placed by hand
 HOOK_COLOUR = "#f4f0e7"
 

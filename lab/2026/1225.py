@@ -42,8 +42,8 @@ from common.video import (
 )
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = 'Stand in an orchard. How many trees can you see?'
-HOOK_Y = 240
+HOOK = 'Stand in an orchard.\nHow many trees can you see?'
+HOOK_Y = 420
 HOOK_COLOUR = "#f4f0e7"
 
 DURATION = 15.0  # seconds, one-shot
@@ -161,13 +161,13 @@ class Renderer:
         self.norms, self.cum = counts()
         self.text_setup()
 
-        # Soft darkening behind the text bands, top and bottom.
+        # Soft darkening behind the text bands: the counter at the top always, the
+        # rule/formula band low in the safe zone only while that text is on screen.
         yy = np.arange(HEIGHT, dtype=np.float32)
-        band = 0.8 * np.exp(-(((yy - 150) / 220) ** 2)) + 0.8 * np.exp(
-            -(((yy - 1735) / 230) ** 2)
-        )
-        band = torch.tensor(1 - np.clip(band, 0, 0.88), device=device)
-        self.band = band[:, None, None]
+        top = 0.8 * np.exp(-(((yy - 330) / 170) ** 2))
+        low = 0.8 * np.exp(-(((yy - 1150) / 120) ** 2))
+        self.band_top = torch.tensor(top, device=device)[:, None, None]
+        self.band_low = torch.tensor(low, device=device)[:, None, None]
 
     def text_setup(self):
         def mask(tex, size):
@@ -280,7 +280,9 @@ class Renderer:
         lines = self.lines(radius, scale)
         if lines is not None:
             image = image + lines
-        image = (image * self.band).clamp(0, 255)
+        shown = max(text_alphas(sec))
+        band = 1 - (self.band_top + shown * self.band_low).clamp(0, 0.88)
+        image = (image * band).clamp(0, 255)
         self.text(image, sec, radius)
         out = float(smoothstep((DURATION - sec) / FADE))
         return image * out if out < 1 else image
@@ -288,24 +290,30 @@ class Renderer:
     def text(self, image, sec, radius):
         white = self.white
         label = float(smoothstep(sec / 0.4))
-        self.blit(image, self.label, WIDTH // 2, 70, white, label, True)
-        self.number(image, in_sight(self.norms, self.cum, radius), 128)
-        rule = float(smoothstep((sec - 2.0) / 0.6) * smoothstep((10.6 - sec) / 0.6))
+        self.blit(image, self.label, WIDTH // 2, 250, white, label, True)
+        self.number(image, in_sight(self.norms, self.cum, radius), 306)
+        rule, end = text_alphas(sec)
         if rule > 0:
-            self.blit(image, self.rule, WIDTH // 2, 1690, white, rule, True)
+            self.blit(image, self.rule, WIDTH // 2, 1100, white, rule, True)
             widths = [self.shared.shape[1] + 30]
             widths += [m.shape[1] + 44 for m, _ in self.keys]
             x = WIDTH // 2 - sum(widths) // 2
-            self.blit(image, self.shared, x, 1768, white, 0.8 * rule)
+            self.blit(image, self.shared, x, 1166, white, 0.8 * rule)
             x += widths[0]
             for (mask, colour), w in zip(self.keys, widths[1:]):
-                self.blit(image, mask, x, 1764, colour, rule)
+                self.blit(image, mask, x, 1162, colour, rule)
                 x += w
-        end = float(smoothstep((sec - 11.4) / 0.8))
         if end > 0:
-            self.blit(image, self.formula, WIDTH // 2, 1645, self.gold, end, True)
+            self.blit(image, self.formula, WIDTH // 2, 1030, self.gold, end, True)
             late = end * float(smoothstep((sec - 12.0) / 0.8))
-            self.blit(image, self.series, WIDTH // 2, 1790, white, late, True)
+            self.blit(image, self.series, WIDTH // 2, 1174, white, late, True)
+
+
+def text_alphas(sec):
+    """Opacity of the low rule/key text and of the closing formula at time sec."""
+    rule = float(smoothstep((sec - 2.0) / 0.6) * smoothstep((10.6 - sec) / 0.6))
+    end = float(smoothstep((sec - 11.4) / 0.8))
+    return rule, end
 
 
 # ------------------------------------------------------------------- the sound

@@ -44,7 +44,7 @@ from common.video import (
 )
 
 # Opening line over the first 3 s, drawn by render_frames.
-HOOK = 'Zoom 300 million times. Find this again.'
+HOOK = 'Zoom 300 million times.\nFind this again.'
 HOOK_Y = 230
 HOOK_COLOUR = "#f4f0e7"
 
@@ -93,7 +93,7 @@ FLOOR_PERCENTILE = 2  # the "far field" escape time of a ring of the map
 FLOOR_SMOOTH = 600  # rows (± 0.9 e-folds) of smoothing for it
 FAR_RADIUS = 1000  # px: where on screen the far field is measured
 INTERIOR = "#000000"
-TEXT, TEXT_Y, TEXT_SIZE = "#fff6e6", 1540, 76
+TEXT, TEXT_Y, TEXT_SIZE = "#fff6e6", 1470, 76
 SHADOW = 14  # px: dark halo behind the counter
 
 # --- Sound ------------------------------------------------------------------------

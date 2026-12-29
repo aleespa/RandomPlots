@@ -34,14 +34,19 @@ Credentials live in `.env` at the repo root (gitignored):
     IG_ACCESS_TOKEN=...      # long-lived token, scope instagram_business_content_publish
     IG_USER_ID=...           # optional; looked up from the token when missing
     IG_API_VERSION=v23.0     # optional
+    DRIVE_FOLDER_ID=...      # only for tools.drive_queue (automatic posting)
+
+Environment variables with the same names win over the file.
 """
 
 import argparse
 import ast
 from collections import deque
+from contextlib import nullcontext
 import datetime as dt
 import json
 import mimetypes
+import os
 import re
 import secrets
 import shutil
@@ -99,6 +104,9 @@ def read_env():
             if line and not line.startswith("#") and "=" in line:
                 key, value = line.split("=", 1)
                 env[key.strip()] = value.strip().strip("'\"")
+    for key in ("IG_ACCESS_TOKEN", "IG_USER_ID", "IG_API_VERSION", "DRIVE_FOLDER_ID"):
+        if os.environ.get(key):  # GitHub Actions secrets
+            env[key] = os.environ[key]
     return env
 
 
@@ -161,14 +169,17 @@ class Instagram:
             self._user_id = self.me()["user_id"]
         return self._user_id
 
-    def publish_reel(self, video: Path, caption: str, extra: dict | None = None):
+    def publish_reel(
+        self, video: Path, caption: str, extra: dict | None = None, video_url=None
+    ):
         """Upload the master as is (best quality). Only if Instagram rejects it and it is
         over the 25 Mbps spec, retry once with a compliant copy encoded from the frames.
+        With `video_url` Instagram fetches that link instead: no tunnel and no retry.
         """
         try:
-            cid = self.create_container(video, caption, extra)
+            cid = self.create_container(video, caption, extra, video_url)
         except ProcessingError:
-            if video_bitrate(video) <= MAX_VIDEO_BPS:
+            if video_url or video_bitrate(video) <= MAX_VIDEO_BPS:
                 raise
             logger.warning(
                 "Instagram rejected the master; retrying with a 24 Mbps copy"
@@ -179,8 +190,10 @@ class Instagram:
         permalink = self.get(media_id, fields="permalink").get("permalink")
         return media_id, permalink
 
-    def create_container(self, video: Path, caption: str, extra: dict | None = None):
-        with tunnel(video) as video_url:
+    def create_container(
+        self, video: Path, caption: str, extra: dict | None = None, video_url=None
+    ):
+        with nullcontext(video_url) if video_url else tunnel(video) as video_url:
             container = self.post(
                 f"{self.user_id}/media",
                 media_type="REELS",
@@ -214,6 +227,35 @@ class Instagram:
             f"{GRAPH}/refresh_access_token",
             {"grant_type": "ig_refresh_token", "access_token": self.token},
         )
+
+
+# --- a copy already in Google Drive -------------------------------------------------------
+
+
+def drive_link(file_id: str) -> str:
+    return (
+        "https://drive.usercontent.google.com/download?"
+        f"id={urllib.parse.quote(file_id)}&export=download&confirm=t"
+    )
+
+
+def drive_download(file_id: str, expected: str | None = None) -> bytes:
+    """A Drive file shared as "Anyone with the link", downloaded signed out."""
+    try:
+        with urllib.request.urlopen(drive_link(file_id), timeout=120) as resp:
+            kind, body = resp.headers.get_content_type(), resp.read()
+    except urllib.error.URLError as e:
+        raise SystemExit(f"Can't download Drive file {file_id}: {e}") from None
+    if kind == "text/html" or expected not in (None, kind):
+        raise SystemExit(f"Drive sent {kind}, not the file: is it shared by link?")
+    return body
+
+
+def drive_url(file_id: str, video: Path) -> str:
+    """Direct link to the Drive file, once checked to be byte for byte `video`."""
+    if drive_download(file_id, "video/mp4") != video.read_bytes():
+        raise SystemExit(f"The Drive file is not the same video as {video}")
+    return drive_link(file_id)
 
 
 # --- temporary public URL for the video -------------------------------------------------
@@ -267,6 +309,65 @@ def file_handler(video: Path, secret: str):
 
 
 DOH_RESOLVERS = ("https://cloudflare-dns.com/dns-query", "https://dns.google/resolve")
+# trycloudflare.com's own nameservers. Asked directly they answer from the zone, with no
+# cache in between, so polling them early can't plant a cached "not found" anywhere.
+AUTHORITATIVE = ("kevin.ns.cloudflare.com", "marjory.ns.cloudflare.com")
+TUNNEL_DNS_WAIT = 600  # s; quick-tunnel names took 87-271 s to be published (Dec 2026)
+
+
+def authoritative_has(host, server):
+    """True if `server` (a nameserver hostname) answers an A record for `host`."""
+    qid = secrets.randbits(16)
+    question = b"".join(
+        bytes([len(label)]) + label.encode() for label in host.split(".")
+    )
+    query = (
+        qid.to_bytes(2, "big")
+        + b"\x00\x00"  # flags: standard query, no recursion
+        + b"\x00\x01\x00\x00\x00\x00\x00\x00"  # 1 question
+        + question
+        + b"\x00\x00\x01\x00\x01"  # root, type A, class IN
+    )
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+        udp.settimeout(5)
+        udp.sendto(query, (socket.gethostbyname(server), 53))
+        reply = udp.recv(4096)
+    if reply[:2] != qid.to_bytes(2, "big"):
+        raise ValueError("DNS reply for another query")
+    rcode = reply[3] & 0x0F
+    answers = int.from_bytes(reply[6:8], "big")
+    return rcode == 0 and answers > 0
+
+
+def wait_for_dns(host, deadline):
+    """Poll the authoritative nameservers until `host` exists; log progress."""
+    start = time.monotonic()
+    next_note, last = start + 30, None
+    attempt = 0
+    while time.monotonic() < deadline:
+        server = AUTHORITATIVE[attempt % len(AUTHORITATIVE)]
+        attempt += 1
+        try:
+            if authoritative_has(host, server):
+                logger.info(
+                    f"Tunnel name published after {time.monotonic() - start:.0f} s"
+                )
+                return
+            last = "not published yet"
+        except OSError as e:  # includes socket.timeout
+            last = f"{type(e).__name__}: {e}"
+        except ValueError as e:
+            last = str(e)
+        if time.monotonic() >= next_note:
+            logger.info(
+                f"Waiting for Cloudflare to publish the tunnel name "
+                f"({time.monotonic() - start:.0f} s, {last})"
+            )
+            next_note += 30
+        time.sleep(2)
+    raise SystemExit(
+        f"Tunnel name {host} was not published within {TUNNEL_DNS_WAIT} s (last: {last})"
+    )
 
 
 def public_head(host, path, resolver=DOH_RESOLVERS[0]):
@@ -353,15 +454,16 @@ class tunnel:
             time.sleep(0.5)
         url = found["url"] + route
 
-        # The hostname takes a few seconds to exist. Check through public DNS: Windows
-        # caches the "not found" from its first lookup, but Instagram's servers won't.
-        # Don't ask before the name can exist: a resolver caches the NXDOMAIN for up to
-        # a minute (trycloudflare.com's SOA minimum). Alternate two resolvers, which
-        # cache separately, so one early "not found" can't stall the check.
+        # Cloudflare publishes the hostname's DNS record well after the tunnel connects:
+        # 87-271 s in Dec 2026, the cause of the "never became reachable" failures. Wait
+        # for it at the authoritative nameservers (no caching), and only then ask public
+        # resolvers, so none of them caches an early "not found" (NXDOMAIN, up to a
+        # minute). Then confirm end to end through public DNS, as Instagram will fetch:
+        # Windows' own resolver would still hold its cached miss.
         host = urllib.parse.urlsplit(url).hostname
         path = urllib.parse.urlsplit(url).path
-        time.sleep(8)
-        deadline = time.monotonic() + 180
+        wait_for_dns(host, time.monotonic() + TUNNEL_DNS_WAIT)
+        deadline = time.monotonic() + 90
         attempt, last = 0, None
         while True:
             resolver = DOH_RESOLVERS[attempt % len(DOH_RESOLVERS)]
@@ -664,6 +766,11 @@ def main():
     parser.add_argument(
         "--collab", help="comma-separated usernames to invite as co-authors (max 3)"
     )
+    parser.add_argument(
+        "--drive-file",
+        help="ID of the video in Google Drive, shared by link: Instagram fetches it from "
+        "there instead of through a tunnel",
+    )
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     env = read_env()
@@ -733,13 +840,22 @@ def main():
         logger.warning(warning)
     if problems:
         raise SystemExit("Not postable: " + "; ".join(problems))
+    video_url = None
+    if args.drive_file:
+        # An older encode must already be in Drive as its colour-corrected copy.
+        if recolour:
+            video = video.with_name(f"{video.stem}_bt709.mp4")
+            if not video.exists():
+                raise SystemExit(f"Missing {video}: make it and copy it to Drive first")
+        video_url = drive_url(args.drive_file, video)
+        logger.info(f"Drive file {args.drive_file} matches {video.name}")
     if args.dry_run:
         logger.success("Dry run OK, nothing uploaded")
         return
 
-    if recolour:
+    if recolour and not video_url:
         video = colour_corrected(video)
-    media_id, permalink = client(env).publish_reel(video, caption, extra)
+    media_id, permalink = client(env).publish_reel(video, caption, extra, video_url)
     set_status(date, "posted")
     logger.success(
         f"Published {media_id}: {permalink}  (SCHEDULE.md row set to posted)"

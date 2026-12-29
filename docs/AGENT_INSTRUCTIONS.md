@@ -59,7 +59,7 @@ the slot's category) and let it inform the pitch. As of 2026-12-09 (1,075 follow
 - **The biggest hits were real computer results, with real numbers.** *The Proof Is 17
   Million Lines Long* (78k reach, 940 shares, 1,100 saves), *The Riemann Hypothesis in One
   Picture* (37k) and *193,000 Theorems a Computer Has Checked* (21k) are why the schedule has
-  computing slots from 2027-01-10. But the AI framing alone does nothing: *Can AI Break
+  computing slots from 2027-01-12. But the AI framing alone does nothing: *Can AI Break
   Quantum-Proof Encryption?* reached 213. What worked was a true, checkable, big result shown
   as a picture, with exact figures on screen. Verify every number.
 - **Watch time follows the payoff.** Most Reels hold 6-10 s of 15 s; breakouts sit near 10 s
