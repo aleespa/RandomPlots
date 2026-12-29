@@ -9,7 +9,7 @@ On the flat grid the white keeps spreading, and in 1921 George Pólya proved tha
 walker gets home eventually: a random walk in two dimensions returns with probability 1.
 In three dimensions only about 34% ever come back; the rest drift away forever. In
 Shizuo Kakutani's words, a drunk man will find his way home, but a drunk bird may get
-lost forever. Happy New Year, and safe travels home.
+lost forever.
 
 Listen: a soft pad breathes under a handpan, struck whenever one of the bright walkers
 finds home. The bird's notes stop early; the man's keep coming.
