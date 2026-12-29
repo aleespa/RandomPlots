@@ -88,20 +88,20 @@ PROOF = 10.0  # the proof's numbers
 FADE_OUT = 0.35  # s to black at the very end
 
 # --- Layout -------------------------------------------------------------------------
-CX, CY = WIDTH / 2, 888.0  # centre of the sunflower spiral
-DISC = 480.0  # px radius of the whole spiral at zoom 1
+CX, CY = WIDTH / 2, 835.0  # centre of the sunflower spiral
+DISC = 418.0  # px radius of the whole spiral at zoom 1
 SPACING = DISC / np.sqrt(N_BAD)  # n sits at radius SPACING sqrt(n - 1/2)
 GOLDEN = np.pi * (3 - np.sqrt(5))  # the golden angle
-BEAD = 0.45 * SPACING * np.sqrt(np.pi)  # bead radius at zoom 1 (~4.3 px)
-FRONT = 420.0  # px: while filling, the newest beads sit this far from the centre
+BEAD = 0.45 * SPACING * np.sqrt(np.pi)  # bead radius at zoom 1 (~3.8 px)
+FRONT = 335.0  # px: while filling, the newest beads sit this far from the centre
 SPIN = 0.035  # rad/s the spiral turns
 TARGET_ANGLE = -0.75  # rad (screen, y down): where 7,825 sits during the tries
-LABEL_MIN, LABEL_FULL = 40.0, 50.0  # bead radius at which digits fade in / are full
+LABEL_MIN, LABEL_FULL = 32.0, 40.0  # bead radius at which digits fade in / are full
 TOP_Y = 250  # top text band
-RULE_Y = 1440  # the rule under the spiral
-COUNT_Y = 1530  # the counter under it
+RULE_Y = 1280  # the rule under the spiral; all text ends above Instagram's caption
+COUNT_Y = 1365  # the counter under it
 COUNT_X = 390  # its left edge
-LABEL_BOTTOM = 1395  # number labels stay above this
+LABEL_BOTTOM = 1240  # number labels stay above this
 
 # --- Look: glass beads on a dark field ----------------------------------------------
 RED = np.array([1.0, 0.13, 0.10])  # linear RGB, glass body tints

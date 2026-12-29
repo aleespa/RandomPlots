@@ -198,7 +198,7 @@ counts stay balanced.
 | 2027-01-02 | Sat | Complex Analysis | `lab/2026/1230.py` | Why e^(iπ) = −1 | music ok |
 | 2027-01-03 | Sun | Cellular Automata | `lab/2027/0101.py` | A Rule That Copies Anything | music ok |
 | 2027-01-04 | Mon | Curves & Differential Geometry | `lab/2027/0102.py` | The Star Hidden in an Ellipse | music ok |
-| 2027-01-05 | Tue | Probability & Randomness | `lab/2027/0103.py` | A Drunk Man Always Finds His Way Home | in progress |
+| 2027-01-05 | Tue | Probability & Randomness | `lab/2027/0103.py` | A Drunk Man Always Finds His Way Home | music ok |
 | 2027-01-06 | Wed | Topology & Higher Dimensions | `lab/2027/0104.py` | Every Ring Is Linked to Every Other | music ok |
 | 2027-01-07 | Thu | Pattern Formation | `lab/2027/0105.py` | Why No Two Fingerprints Match | music ok |
 | 2027-01-08 | Fri | Optics & Billiards | `lab/2027/0106.py` | The Heart in Your Coffee Cup | music ok |
@@ -217,7 +217,7 @@ counts stay balanced.
 | 2027-01-21 | Thu | AI & Machine Learning | `lab/2027/0119.py` | An AI Found 512 Cards With No SET | music ok |
 | 2027-01-22 | Fri | Cellular Automata | `lab/2027/0120.py` | Five Cells, 1,103 Generations of Chaos | in progress |
 | 2027-01-23 | Sat | Curves & Differential Geometry | `lab/2027/0121.py` | The Fastest Way Down Isn't a Straight Line | music ok |
-| 2027-01-24 | Sun | Machine Proofs | `lab/2027/0122.py` | The Proof Is 200 Terabytes Long | in progress |
+| 2027-01-24 | Sun | Machine Proofs | `lab/2027/0122.py` | The Proof Is 200 Terabytes Long | music ok |
 | 2027-01-25 | Mon | Probability & Randomness | `lab/2027/0123.py` | Two of These 23 People Probably Share a Birthday | music ok |
 | 2027-01-26 | Tue | Topology & Higher Dimensions | `lab/2027/0124.py` | This Bottle Has No Inside | music ok |
 | 2027-01-27 | Wed | AI & Machine Learning | `lab/2027/0125.py` | An AI Beat a 56-Year-Old Record by One Multiplication | in progress |
@@ -234,7 +234,7 @@ counts stay balanced.
 | 2027-02-02 | Tue | AI & Machine Learning | `lab/2027/0131.py` | An AI Solved This Olympiad Problem in 19 Seconds | music ok |
 | 2027-02-03 | Wed | Fractals | `lab/2027/0201.py` | This Fern Is Four Lines of Maths | music ok |
 | 2027-02-04 | Thu | Number Theory | `lab/2027/0202.py` | 1729 Is Not a Dull Number | music ok |
-| 2027-02-05 | Fri | Machine Proofs | `lab/2027/0203.py` | A Sudoku Needs 17 Clues: 5,472,730,538 Grids Checked | in progress |
+| 2027-02-05 | Fri | Machine Proofs | `lab/2027/0203.py` | A Sudoku Needs 17 Clues: 5,472,730,538 Grids Checked | music ok |
 | 2027-02-06 | Sat | Fluids & Flow Fields | `lab/2027/0204.py` | A Vortex Street Only Survives at 0.281 | music ok |
 | 2027-02-07 | Sun | Tilings & Geometry | `lab/2027/0205.py` | Every Triangle Hides an Equilateral Triangle | music ok |
 | 2027-02-08 | Mon | AI & Machine Learning | `lab/2027/0206.py` | This AI Image Starts as Pure Noise | in progress |

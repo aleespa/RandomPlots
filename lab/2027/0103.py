@@ -78,12 +78,13 @@ SPECK_KNEE = 0.5
 LINE_GAIN = 1.4
 SPREAD = 2.35  # one world unit is SPREAD standard deviations of the walk
 
-# Two worlds, one above the other: the ground (2D) and the sky (3D).
+# Two worlds, one above the other: the ground (2D) and the sky (3D), small enough that
+# the text under the second one stays above Instagram's caption (y < 1450).
 GROUND = dict(
     dim=2,
     cx=540.0,
-    cy=650.0,
-    scale=255.0,
+    cy=610.0,
+    scale=215.0,
     depth=6.0,
     tilt=np.radians(47),
     yaw=(0.35, 0.9),
@@ -91,8 +92,8 @@ GROUND = dict(
 SKY = dict(
     dim=3,
     cx=540.0,
-    cy=1222.0,
-    scale=170.0,
+    cy=1130.0,
+    scale=116.0,
     depth=6.0,
     tilt=np.radians(19),
     yaw=(0.5, 2.1),
@@ -454,9 +455,9 @@ def generate(settings: ImageProcessingSettings = None):
     for value in range(101):  # threads only read the cache
         percent_mask(value)
     # Text positions (px): title above-left, counter below each world.
-    title_xy = [(70, 418), (70, 985)]
-    counter_y = [905, 1540]
-    limit_y = [972, 1607]
+    title_xy = [(70, 392), (70, 935)]
+    counter_y = [846, 1333]
+    limit_y = [908, 1397]
 
     def counter(value):
         num = percent_mask(value)

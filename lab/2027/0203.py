@@ -82,9 +82,10 @@ END_FADE = 0.4
 # --- Text rows (top of each line, px) --------------------------------------------------
 Y_TOP = 250  # "remove one clue"
 Y_GRIDS, Y_CHECKED = 236, 340  # the grid counter and its label
-Y_17, Y_ONE = 1395, 1485
-Y_COUNT, Y_FIT = 1375, 1480
-Y_NONE, Y_MIN, Y_CPU = 1365, 1445, 1535
+# the bottom rows end above Instagram's caption (y < 1450)
+Y_17, Y_ONE = 1268, 1352
+Y_COUNT, Y_FIT = 1255, 1358
+Y_NONE, Y_MIN, Y_CPU = 1225, 1300, 1385
 
 # --- Board geometry (world units: one cell pitch) -------------------------------------
 MARGIN = 0.3  # around the 9 x 9 tiles, inside the board's glass plate
@@ -101,7 +102,7 @@ FIELD_ROWS = (-3, 8)  # ... and rows (z, away from the viewer)
 # --- Camera -----------------------------------------------------------------------------
 FOCAL = 1400.0
 CENTRE_X = 482.0  # a little left of centre: Instagram's buttons sit on the right
-CENTRE_Y = (880.0, 1010.0)  # screen y of the board's centre, start -> end
+CENTRE_Y = (795.0, 940.0)  # screen y of the board's centre, start -> end
 RADIUS = (17.0, 16.3, 45.0)  # start, just before the pull back, end
 ELEVATION = (65.0, 41.0)  # degrees, before / after the pull back
 YAW = (-7.0, 5.0)  # degrees, drifting over the whole video
@@ -672,7 +673,7 @@ def generate(settings: ImageProcessingSettings = None):
     q_x = (np.arange(WIDTH // 4, dtype=np.float32)[None, :] + 0.5) * 4 - 0.5
     q_y = (np.arange(HEIGHT // 4, dtype=np.float32)[:, None] + 0.5) * 4 - 0.5
     # The field dims under the bottom text rows, so the lines stay legible.
-    text_floor = 1 - 0.45 * smoothstep(np.clip((q_y - 1250) / 260, 0, 1))
+    text_floor = 1 - 0.62 * smoothstep(np.clip((q_y - 1080) / 170, 0, 1))
 
     colours = {k: bgr(v) for k, v in [("clue", CLUE), ("filled", FILLED),
                ("amb", AMBIGUOUS), ("broken", BROKEN), ("checked", CHECKED),
