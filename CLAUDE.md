@@ -28,6 +28,10 @@ estimate, iterate on `RP_FPS=10` previews, and report the full render time. The 
 templates and verification steps are in the doc's "Video Spec", "Rendering Fast" and "Loop or
 One-Shot" sections. Stills only when asked.
 
+**3D Art Reels** (visual first, no explaining on screen) also follow
+[`docs/3D_ART_GUIDE.md`](docs/3D_ART_GUIDE.md): light, materials, colour finish, camera, engines and
+an idea bank. Pitch them with a finished look frame.
+
 **Posting schedule.** `SCHEDULE.md` lists every planned Reel through 2026-12-31: date,
 math category, script path, title and status. "The next one" / "next Reel" means the earliest
 open slot there. Pitch only within that slot's category, and update the row's status as work
