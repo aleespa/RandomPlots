@@ -233,7 +233,7 @@ one. If the glow is the first thing you notice, halve it. A lit object should no
 
 | Technique | Use for | Engine | Cost per frame |
 |---|---|---|---|
-| **Direct ray tracing** | Spheres, planes, mirrors | torch or Warp | not timed alone yet |
+| **Direct ray tracing** | Spheres, planes, mirrors | **Warp** | 40-360 ms, 6 samples in 64-bit, slowest deep in the fractal **[measured]** |
 | **Ray marching a distance field** | Fractals, smooth blends, minimal surfaces, slices | **Warp** | **5 ms**, 4 samples, shadow and occlusion **[measured]** |
 | **Dense points + depth buffer** | Parametric surfaces, petals | torch | 127 ms for 18.5 M points **[measured]** |
 | **Triangle mesh + ray queries** | Knots, imported or exact shapes | Warp `wp.Mesh` | not tried yet |
@@ -241,9 +241,9 @@ one. If the glow is the first thing you notice, halve it. A lit object should no
 **Don't ray march in plain PyTorch.** The sliced cube took about 4 s a frame, against 5 ms in
 Warp, because each ray needs its own loop. **[measured, the PyTorch figure while other renders ran]**
 
-**Warp** (`warp-lang`) is not a project dependency yet: add it with `uv add warp-lang`. It needs
-Python 3.11+, and an R580 or newer NVIDIA driver. **[source: Warp docs]** This PC has both. It
-shares GPU memory with torch without copying, so `common.gpu.blur` and `finish` work on its output:
+**Warp** (`warp-lang`) is a project dependency since the first 3D Reel; `lab/2027/0101_mirrors.py`
+is a full example. It needs Python 3.11+ and an R580 or newer NVIDIA driver.
+**[source: Warp docs]** It shares GPU memory with torch without copying, so `common.gpu.blur` and `finish` work on its output:
 
 ```python
 import torch
@@ -282,7 +282,9 @@ wp.synchronize()  # before torch reads `image`
   camera and lights around it instead (the bloom: 1.5 s once, then none).
 - **Spend samples on edges and highlights**, 4 per pixel; look for shimmer in motion, not stills.
 - **Deep zooms:** 32-bit floats show blocks after roughly ×10,000. Re-centre the scene or
-  switch to 64-bit.
+  switch to 64-bit (the mirror balls go ×10,000,000 that way).
+- **Fast camera moves show stepped blur.** Spread the samples over 0.3 of a frame, not half, and
+  slow the move until the steps disappear.
 
 ---
 
