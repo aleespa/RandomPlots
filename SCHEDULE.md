@@ -188,7 +188,7 @@ counts stay balanced.
 | 2026-12-28 | Mon | Fluids & Flow Fields | `lab/2026/1226.py` | The Hidden Walls Inside a Flow | posted |
 | 2026-12-29 | Tue | Tilings & Geometry | `lab/2026/1227.py` | A Triangle Folds Into a Square | posted |
 | 2026-12-30 | Wed | Chaos & Attractors | `lab/2026/1228.py` | The Last Circle to Break | posted |
-| 2026-12-31 | Thu | Special: New Year | `lab/2026/1231.py` | 2027 Is Prime | music ok |
+| 2026-12-31 | Thu | Special: New Year | `lab/2026/1231.py` | 2027 Is Prime | posted |
 
 ## January 2027
 
