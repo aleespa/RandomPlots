@@ -45,8 +45,8 @@ only, so it writes a `_ig.jpg` copy), uses the module docstring as the feed capt
 leaves a `.posted.json` marker so an image is never posted twice.
 Never post on your own initiative.
 
-**Automatic posting.** `.github/workflows/post_reel.yml` runs `tools.drive_queue post` daily (18:07
-UTC, retry 20:07) and publishes that date's Reel if its row is `music ok` **and** its video is in
+**Automatic posting.** `.github/workflows/post_reel.yml` starts hourly from midday (GitHub can be hours
+late), and from 18:00 UK time until midnight runs `tools.drive_queue post`, which publishes that date's Reel if its row is `music ok` **and** its video is in
 `G:\My Drive\RandomPlots`. So never set `music ok` or run `drive_queue add` for a video the user hasn't
 approved. After approval: set the row, `uv run python -m tools.drive_queue add <date>`, then commit and
 push, since GitHub posts from what is pushed (row, caption, script). The job commits `posted` itself:
