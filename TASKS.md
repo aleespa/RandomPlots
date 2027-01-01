@@ -19,9 +19,10 @@ For each (scripts may be half done; looks in `lab/2027/looks_0209_0227.py`, guid
 3. Row to `music ok`, `uv run python -m tools.drive_queue add <date>`, commit, push
 4. Confirm `drive_queue status` says ready
 
-## 2. Keep the Instagram token alive (needs the owner's OK)
-It lasts 60 days, last renewal unknown. If it expires, every post fails.
-- [ ] `uv run python -m tools.post_reel --refresh-token`, then update the `IG_ACCESS_TOKEN` GitHub secret
+## 2. Keep the Instagram token alive
+Renewed 2027-01-01, on this PC and as the `IG_ACCESS_TOKEN` GitHub secret. **Expires about 2027-03-02.**
+- [ ] Renew again around 2027-02-20: `uv run python -m tools.post_reel --refresh-token`, then
+      `gh secret set --env-file .env`
 
 ## 3. Licence question (owner)
 - [ ] 01-28 You Can Fly Inside This Equation follows a 2013 Inigo Quilez example; an online copy of it is

@@ -456,7 +456,7 @@ class Scene:
         vec = lambda f, kind: wp.from_torch(
             f.reshape(-1, f.shape[-1]).float().contiguous(), dtype=kind
         )
-        mesh = wp.Mesh(points=vec(points, wp.vec3), indices=self.indices)
+        mesh = wp.Mesh(vec(points, wp.vec3), self.indices, bvh_constructor="cubql")
         paint = Paint()
         for name in ("flames", "bands", "white", "red"):
             setattr(paint, name, float(now[name]))
