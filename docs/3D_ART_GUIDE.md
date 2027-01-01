@@ -205,6 +205,11 @@ one. If the glow is the first thing you notice, halve it. A lit object should no
 - Check every second frame too, in case playback drops to 30 fps: two steps still line up.
 - No motion blur, or the illusion dies.
 
+**Sound: always ambient.** Sustained chords, drones and slow swells; nothing struck, plucked or
+on a beat. Let one visual quantity open the sound (depth, size, light) and another add a faint
+shimmer (speed). `soundtrack` in `lab/2027/0101_mirrors.py` is the pattern. Vary the bed between
+Reels: synth pad, choir, strings.
+
 ---
 
 ## 8. Checklist before showing it

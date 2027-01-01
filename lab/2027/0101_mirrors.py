@@ -13,7 +13,10 @@ you zoom in: this picture goes ten million times deeper and never runs out.
 Physicists built this in the laboratory with real mirror balls in 1999 (Sweet, Ott and
 Yorke). You can try it with four shiny Christmas baubles.
 
-Made with Python, NVIDIA Warp & PyTorch.
+Listen: an ambient chord that opens up as the camera goes deeper, with a faint shimmer
+that follows its speed.
+
+Made with Python, NVIDIA Warp & PyTorch. Sound synthesized in NumPy.
 #fractal #chaostheory #mathart #generativeart #randomplots
 """
 
@@ -25,8 +28,10 @@ import torch
 import warp as wp
 from loguru import logger
 
+from common import audio
 from common.gpu import blur, gaussian_kernel, wide_blur
 from common.image_processing import ImageProcessingSettings
+from common.music import Scale
 from common.video import FPS, HEIGHT, WIDTH, frame_count, render_frames, smoothstep
 
 HOOK = "Four mirror balls\nmake a fractal"
@@ -58,6 +63,21 @@ ZOOM = (1.8, 9.2)  # seconds: the zoom
 UNZOOM = (9.2, 14.0)  # seconds: out of the fractal
 LEAVE = (11.8, 14.9)  # seconds: back to the first viewpoint
 ROLL = 0.9  # radians turned on the way down
+
+# --- Sound ------------------------------------------------------------------------
+# Ambient only: nothing is struck. tag: (scale, root MIDI, chord bed, shimmer bed)
+SOUNDS = {
+    "deep": ("lydian", 50, "pad", "pad"),
+    "voices": ("minor", 52, "choir", "choir"),
+    "aurora": ("major", 48, "strings", "choir"),
+}
+SOUND = "deep"
+# (start, length in seconds, chord as scale degrees): far away, falling in, coming out
+CHORDS = (
+    (12.6, 5.2, (0, 4, 8, 9)),
+    (2.8, 5.0, (-2, 2, 4, 8)),
+    (7.8, 4.8, (-4, 1, 4, 7)),
+)
 
 MAX_BOUNCES = wp.constant(44)
 vec3 = wp.vec3d
@@ -251,6 +271,55 @@ def finish(linear, seed):
     return (c + 0.5 + noise[0] - noise[1]).clamp(0, 255)
 
 
+def soundtrack(scene, sound, rng):
+    """
+    Ambient loop with no struck notes. A root-and-fifth drone never stops; three wide
+    chords melt into each other (outside the balls, falling in, coming out). The depth of
+    the zoom opens the chords' lowpass from dark to bright, and a high shimmer swells with
+    the camera's speed. A long room ties it together.
+    """
+    mode, root, chords_on, shimmer_on = sound
+    scale = Scale(root, mode)
+    beds = {
+        "pad": lambda hz, *a, **k: audio.pad(hz, *a, brightness=0.3, **k),
+        "choir": lambda hz, *a, **k: audio.choir(hz, *a, vowel="u", **k),
+        "strings": audio.strings,
+    }
+    t = np.arange(round(DURATION * audio.SAMPLE_RATE)) / audio.SAMPLE_RATE
+    grid = np.linspace(0, DURATION, 3001)
+    depth = np.array([scene.path(x)[1] for x in grid]) / DECADES
+    speed = np.abs(np.gradient(np.log([scene.lens(x) for x in grid])))
+    speed = np.interp(t, grid, speed / speed.max())[:, None]
+    depth = np.interp(t, grid, depth)[:, None]
+
+    def held(hz, velocity, bed):
+        """A note with no beginning or end: two halves of the loop, cross-faded."""
+        layer = audio.silence(DURATION)
+        for start in (0.0, DURATION / 2):
+            note = bed(hz, DURATION / 2, velocity, attack=2.8, release=2.8)
+            audio.add(layer, note, start)
+        return layer
+
+    drone = held(scale.hz(0, octave=-1), 0.34, beds["pad"])
+    drone += held(scale.hz(4, octave=-1), 0.20, beds["pad"])
+    track = audio.lowpass(drone, 420.0)
+
+    wash = audio.silence(DURATION)
+    for start, length, degrees in CHORDS:
+        for degree in degrees:
+            note = beds[chords_on](
+                scale.hz(degree), length, 0.24, attack=2.4, release=3.4
+            )
+            audio.add(wash, note, start)
+    track += audio.lowpass(wash, 650.0) * (1 - 0.8 * depth)
+    track += audio.lowpass(wash, 2600.0) * 0.8 * depth
+
+    shimmer = held(scale.hz(4, octave=1), 0.16, beds[shimmer_on])
+    shimmer += held(scale.hz(8, octave=1), 0.12, beds[shimmer_on])
+    track += audio.highpass(shimmer, 350.0) * speed * 0.8
+    return audio.master(audio.reverb(track, rng, rt60=5.5, wet=0.5, tone=3800.0))
+
+
 def ease(seconds, span):
     return float(smoothstep((seconds - span[0]) / (span[1] - span[0])))
 
@@ -387,7 +456,9 @@ def generate(settings: ImageProcessingSettings = None):
         hook_y=HOOK_Y,
         hook_colour=HOOK_COLOUR,
     )
-    settings.save_video(fps=FPS, crf=18)
+    sound = SOUNDS.get(getattr(settings, "audio_tag", ""), SOUNDS[SOUND])
+    track = soundtrack(scene, sound, settings.audio_rng)
+    settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 
 
