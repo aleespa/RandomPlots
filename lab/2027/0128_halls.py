@@ -14,7 +14,7 @@ it grows back as the camera flies in between the columns, into a hall with no en
 again in front of an exact copy of the same islands. The recipe follows a 2013 example by
 Inigo Quilez.
 
-Listen: a far-off choir that grows deep inside the hall and opens as we fly out.
+Listen: ambient strings that grow deep inside the hall and open as we fly out.
 
 Made with Python, NVIDIA Warp & PyTorch. Sound synthesized in NumPy.
 #apolloniangasket #fractal #mathart #generativeart #randomplots
@@ -85,7 +85,7 @@ SOUNDS = {
     "nave": ("minor", 48, "choir", "choir"),
     "ember": ("lydian", 45, "strings", "pad"),
 }
-SOUND = "nave"
+SOUND = "ember"
 CHORDS = (  # (start, length in seconds, scale degrees)
     (11.6, 4.2, (0, 4, 7, 9)),
     (2.0, 3.8, (-2, 2, 5, 7)),
