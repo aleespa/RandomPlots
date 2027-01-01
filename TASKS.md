@@ -7,8 +7,8 @@ Ready: every day to 02-28 except the 3D slots below and whatever that command li
 The owner approved all seven ideas and left the music to Claude: build, check, queue, no further OK needed.
 - [x] 02-21 `0221_lotus.py`: queued in Drive
 - [ ] 02-09 `0209_fourth.py`
-- [ ] 02-12 `0212_blackhole.py`
-- [ ] 02-14 `0214_heart.py`
+- [x] 02-12 `0212_blackhole.py`: queued in Drive
+- [x] 02-14 `0214_heart.py`: queued in Drive
 - [ ] 02-18 `0218_shells.py`
 - [ ] 02-24 `0224_paper.py`
 - [ ] 02-27 `0227_pipe.py`

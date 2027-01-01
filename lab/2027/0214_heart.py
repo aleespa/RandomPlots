@@ -8,9 +8,9 @@ Drops of liquid metal drift together, and the shape they settle into is a single
 Every point in space that makes both sides equal lies on the surface of this heart. No
 sculpting, just one line of algebra, here poured in liquid metal and given a heartbeat.
 
-Gabriel Taubin found the equation in the early 1990s, as a researcher at IBM, while trying to
-build surfaces with unusual sharp points. This heart has two of them: the dip at the top and
-the tip at the bottom.
+The surface is usually credited to Gabriel Taubin, who was studying shapes with unusual sharp
+points as a researcher at IBM. This heart has two of them: the dip at the top and the tip at
+the bottom.
 
 Happy Valentine's Day to everyone who would rather say it with an equation.
 

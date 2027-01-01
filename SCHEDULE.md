@@ -248,9 +248,9 @@ counts stay balanced.
 | 2027-02-09 | Tue | 3D Art | `lab/2027/0209_fourth.py` | This Glass Turns in the Fourth Dimension | in progress |
 | 2027-02-10 | Wed | AI & Machine Learning | `lab/2027/0125.py` | An AI Beat a 56-Year-Old Record by One Multiplication | music ok |
 | 2027-02-11 | Thu | Pattern Formation | `lab/2027/0126.py` | Why a Snowflake's Six Arms Match | music ok |
-| 2027-02-12 | Fri | 3D Art | `lab/2027/0212_blackhole.py` | What a Black Hole Does to Light | in progress |
+| 2027-02-12 | Fri | 3D Art | `lab/2027/0212_blackhole.py` | What a Black Hole Does to Light | music ok |
 | 2027-02-13 | Sat | Optics & Billiards | `lab/2027/0127.py` | The Mirror Apollo 11 Left on the Moon | music ok |
-| 2027-02-14 | Sun | 3D Art | `lab/2027/0214_heart.py` | The Equation That Draws a Heart | in progress |
+| 2027-02-14 | Sun | 3D Art | `lab/2027/0214_heart.py` | The Equation That Draws a Heart | music ok |
 | 2027-02-15 | Mon | Machine Proofs | `lab/2027/0128.py` | Four Colours Are Enough for Any Map | music ok |
 | 2027-02-16 | Tue | Fourier & Harmonics | `lab/2027/0129.py` | Every Note Draws Its Own Picture | music ok |
 | 2027-02-17 | Wed | Waves & Quantum | `lab/2027/0130.py` | Can You Hear the Shape of a Drum? | music ok |
