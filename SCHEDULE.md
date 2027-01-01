@@ -201,7 +201,7 @@ counts stay balanced.
 
 | Date | Day | Category | Script | Title | Status |
 |---|---|---|---|---|---|
-| 2027-01-01 | Fri | 3D Art | `lab/2027/0101_mirrors.py` | Four Mirror Balls Make a Fractal | music ok |
+| 2027-01-01 | Fri | 3D Art | `lab/2027/0101_mirrors.py` | Four Mirror Balls Make a Fractal | posted |
 | 2027-01-02 | Sat | Graphs & Networks | `lab/2026/1229.py` | Six Degrees of Separation | music ok |
 | 2027-01-03 | Sun | Complex Analysis | `lab/2026/1230.py` | Why e^(iπ) = −1 | music ok |
 | 2027-01-04 | Mon | 3D Art | `lab/2027/0104_bloom.py` | This Sculpture Is Only Spinning | music ok |
