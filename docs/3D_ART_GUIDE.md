@@ -207,7 +207,8 @@ one. If the glow is the first thing you notice, halve it. A lit object should no
 
 **Sound: always ambient.** Sustained chords, drones and slow swells; nothing struck, plucked or
 on a beat. Let one visual quantity open the sound (depth, size, light) and another add a faint
-shimmer (speed). `soundtrack` in `lab/2027/0101_mirrors.py` is the pattern. Vary the bed between
+shimmer (speed). Use
+`common.music.ambient_loop` (example: `lab/2027/0107_stars.py`). Vary the bed between
 Reels: synth pad, choir, strings.
 
 ---

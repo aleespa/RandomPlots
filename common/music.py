@@ -11,7 +11,7 @@ negative or run past the octave.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, Sequence
 
 import numpy as np
 
@@ -174,3 +174,60 @@ def quantize(times, duration: float, bpm: float, subdivision: int = 4, amount=1.
     times = np.asarray(times, float)
     snapped = np.round(times / step) * step
     return (times + amount * (snapped - times)) % duration
+
+
+def ambient_loop(
+    duration: float,
+    scale: Scale,
+    chords: Sequence,
+    rng: np.random.Generator,
+    bright: Callable,
+    shimmer: Callable,
+    bed: str = "pad",
+    air: str = "choir",
+    weight: Callable | None = None,
+) -> np.ndarray:
+    """
+    A seamless ambient loop with nothing struck, for the 3D Art Reels; mastered, stereo.
+
+    A root-and-fifth drone never stops, and wide chords melt into each other over it.
+    `chords` is a list of (start, length, scale degrees), in seconds. Three functions of
+    time, each 0..1, tie it to the picture: `bright` opens the chords from dark to bright,
+    `shimmer` brings in two high voices, `weight` makes the drone heavier. `bed` and `air`
+    ("pad", "choir" or "strings") play the chords and the high voices.
+    """
+    beds = {
+        "pad": lambda hz, *a, **k: audio.pad(hz, *a, brightness=0.3, **k),
+        "choir": lambda hz, *a, **k: audio.choir(hz, *a, vowel="u", **k),
+        "strings": audio.strings,
+    }
+    grid = np.linspace(0.0, duration, 3001)
+    samples = np.linspace(0.0, duration, len(audio.silence(duration)), endpoint=False)
+    curve = lambda f: np.interp(samples, grid, [float(f(t)) for t in grid])[:, None]
+
+    def held(hz, velocity, voice):
+        """A note with no beginning or end: two halves of the loop, cross-faded."""
+        layer = audio.silence(duration)
+        for start in (0.0, duration / 2):
+            note = beds[voice](hz, duration / 2, velocity, attack=2.8, release=2.8)
+            audio.add(layer, note, start)
+        return layer
+
+    drone = held(scale.hz(0, octave=-1), 0.34, "pad")
+    drone += held(scale.hz(4, octave=-1), 0.20, "pad")
+    track = audio.lowpass(drone, 420.0)
+    if weight is not None:
+        track *= 0.8 + 0.7 * curve(weight)
+
+    wash = audio.silence(duration)
+    for start, length, degrees in chords:
+        for degree in degrees:
+            note = beds[bed](scale.hz(degree), length, 0.24, attack=2.4, release=3.4)
+            audio.add(wash, note, start % duration)
+    opening = 0.8 * curve(bright)
+    track += audio.lowpass(wash, 650.0) * (1 - opening)
+    track += audio.lowpass(wash, 2600.0) * opening
+
+    high = held(scale.hz(4, octave=1), 0.16, air) + held(scale.hz(8, octave=1), 0.12, air)
+    track += audio.highpass(high, 350.0) * 0.8 * curve(shimmer)
+    return audio.master(audio.reverb(track, rng, rt60=5.5, wet=0.5, tone=3800.0))

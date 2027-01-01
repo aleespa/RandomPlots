@@ -27,6 +27,7 @@ from scipy.interpolate import CubicSpline, PchipInterpolator
 
 from common.gpu import blur, develop, gaussian_kernel, wide_blur
 from common.image_processing import ImageProcessingSettings
+from common.music import Scale, ambient_loop
 from common.video import FPS, HEIGHT, WIDTH, frame_count, render_frames, smoothstep
 
 HOOK = "There are stars\ninside this cube"
@@ -75,6 +76,22 @@ LENS_OUT, LENS_IN = (
     0.80,
 )  # tan(half the vertical field of view) outside and inside
 LENS_TIMES = (4.2, 6.4, 8.8, 11.2)
+
+
+# --- Sound: ambient, nothing struck. tag: (scale, root MIDI, chords on, high voices on) ---
+SOUNDS = {
+    "vault": ("minor", 45, "choir", "choir"),
+    "gold": ("lydian", 48, "strings", "pad"),
+    "stone": ("dorian", 43, "pad", "choir"),
+}
+SOUND = "vault"
+# (start, length in seconds, scale degrees): the cube, its stars, inside, coming round
+CHORDS = (
+    (13.4, 2.8, (0, 4, 7, 9)),
+    (1.8, 3.6, (2, 5, 9, 11)),
+    (6.2, 3.0, (-2, 3, 5, 8)),
+    (9.8, 2.8, (-3, 1, 6, 8)),
+)
 
 
 @wp.struct
@@ -326,6 +343,26 @@ class Scene:
         return develop(image, seed)
 
 
+def soundtrack(scene, sound, rng):
+    """
+    Ambient loop: the chords open with the cut, the shimmer comes in as the stars appear,
+    and the drone grows heavy while the camera is inside the cube.
+    """
+    mode, root, bed, air = sound
+    opened = lambda t: 1 - scene.cut(t) / CUT_START
+    return ambient_loop(
+        DURATION,
+        Scale(root, mode),
+        CHORDS,
+        rng,
+        bright=lambda t: 0.25 + 0.75 * opened(t),
+        shimmer=lambda t: opened(t) ** 2,
+        bed=bed,
+        air=air,
+        weight=scene.inside,
+    )
+
+
 def generate(settings: ImageProcessingSettings = None):
     """
     A Menger sponge cut by the plane x + y + z = c. Its distance field is the cube minus
@@ -355,7 +392,9 @@ def generate(settings: ImageProcessingSettings = None):
         hook_y=HOOK_Y,
         hook_colour=HOOK_COLOUR,
     )
-    settings.save_video(fps=FPS, crf=18)
+    sound = SOUNDS.get(settings.audio_tag, SOUNDS[SOUND])
+    track = soundtrack(scene, sound, settings.audio_rng)
+    settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 
 

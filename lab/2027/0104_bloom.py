@@ -28,6 +28,7 @@ import warp as wp
 
 from common.gpu import blur, develop, gaussian_kernel, wide_blur
 from common.image_processing import ImageProcessingSettings
+from common.music import Scale, ambient_loop
 from common.video import FPS, HEIGHT, WIDTH, frame_count, render_frames, smoothstep
 
 HOOK = "This sculpture\nis only spinning"
@@ -57,6 +58,21 @@ SPIN_DOWN = (12.3, 14.7)
 SLOW = 0.9  # radians per second, roughly; tuned so that the loop closes
 
 SAMPLES, SMEAR_SAMPLES = 12, 56  # rays per pixel when sharp, and while it is a blur
+
+
+# --- Sound: ambient, nothing struck. tag: (scale, root MIDI, chords on, high voices on) ---
+SOUNDS = {
+    "petals": ("major", 53, "pad", "choir"),
+    "breath": ("dorian", 50, "choir", "pad"),
+    "silk": ("mixolydian", 48, "strings", "choir"),
+}
+SOUND = "petals"
+# (start, length in seconds, scale degrees): turning, pouring out, swallowing itself
+CHORDS = (
+    (12.2, 4.6, (0, 4, 7, 9)),
+    (2.4, 5.6, (-3, 2, 4, 8)),
+    (8.4, 3.6, (-2, 1, 5, 7)),
+)
 
 
 @wp.struct
@@ -400,6 +416,26 @@ class Scene:
         return develop(image, seed)
 
 
+def soundtrack(spin, sound, rng):
+    """
+    Ambient loop: the chords open up while the strobe is on and the petals pour, change when
+    the flow turns round, and a high shimmer rises and falls with the blur of the spin.
+    """
+    mode, root, bed, air = sound
+    strobe = lambda t: bump(t, 2.7, 4.2, 10.6, 12.6)
+    blurred = lambda t: bump(t, 0.9, 2.8, 3.0, 5.0) + bump(t, 10.8, 12.3, 12.6, 14.6)
+    return ambient_loop(
+        DURATION,
+        Scale(root, mode),
+        CHORDS,
+        rng,
+        bright=strobe,
+        shimmer=lambda t: 0.25 * strobe(t) + 0.75 * blurred(t),
+        bed=bed,
+        air=air,
+    )
+
+
 def generate(settings: ImageProcessingSettings = None):
     """
     A rigid phyllotaxis: petal n sits at n times the golden angle on a dome, its size, lean
@@ -429,7 +465,9 @@ def generate(settings: ImageProcessingSettings = None):
         hook_y=HOOK_Y,
         hook_colour=HOOK_COLOUR,
     )
-    settings.save_video(fps=FPS, crf=18)
+    sound = SOUNDS.get(settings.audio_tag, SOUNDS[SOUND])
+    track = soundtrack(scene.spin, sound, settings.audio_rng)
+    settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 
 
