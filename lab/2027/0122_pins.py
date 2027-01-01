@@ -12,7 +12,9 @@ along while the material mostly stays where it is.
 Where the two waves cross, their heights simply add up. Two crests make a taller hill, and a
 crest and a trough cancel out. That is wave interference, drawn one pin at a time.
 
-Made with Python, NVIDIA Warp & PyTorch.
+Listen: ambient strings that brighten and darken once for every wave.
+
+Made with Python, NVIDIA Warp & PyTorch. Sound synthesized in NumPy.
 #waveinterference #waves #mathart #generativeart #randomplots
 """
 
@@ -24,6 +26,7 @@ import warp as wp
 from scipy.interpolate import CubicSpline
 
 from common.image_processing import ImageProcessingSettings
+from common.music import Scale, ambient_loop, envelope
 from common.render3d import Canvas, Studio, View, camera, primary, soft_step, studio
 from common.video import FPS, HEIGHT, WIDTH, frame_count, render_frames
 
@@ -65,6 +68,23 @@ PATH = (
 # single pin and see that it only goes up and down. MARK = (99, 99) turns them off.
 MARK = (0.95, 0.35)
 START = math.radians(-60)  # compass direction of the camera at the start
+
+
+# --- Sound: ambient, nothing struck. tag: (scale, root MIDI, chords on, high voices on) ---
+SOUNDS = {
+    "brass": ("mixolydian", 50, "strings", "choir"),
+    "swell": ("major", 48, "pad", "choir"),
+}
+SOUND = "brass"
+CHORDS = (  # (start, length in seconds, scale degrees)
+    (12.8, 3.8, (0, 4, 7, 9)),
+    (3.0, 3.6, (-3, 2, 4, 7)),
+    (6.8, 3.2, (-2, 1, 5, 8)),
+    (10.0, 2.8, (-4, 0, 3, 7)),
+)
+# (seconds, level): how open the chords are, the high shimmer, the weight of the drone
+SOUND_SHIMMER = ((0.5, 0.3), (4, 0.25), (7.5, 0.9), (11, 0.3))
+SOUND_WEIGHT = ((0.5, 0.1), (4, 0.4), (7.8, 1), (11.5, 0.3))
 
 
 @wp.struct
@@ -334,6 +354,24 @@ class Scene:
         return self.canvas.finish(seed, bloom=0.10)
 
 
+def soundtrack(sound, rng):
+    """
+    Ambient loop. The chords brighten and darken once per wave, and the drone is deepest down among the pins.
+    """
+    mode, root, bed, air = sound
+    return ambient_loop(
+        DURATION,
+        Scale(root, mode),
+        CHORDS,
+        rng,
+        bright=lambda t: 0.55 - 0.35 * np.cos(2 * np.pi * WAVES * t / DURATION),
+        shimmer=envelope(SOUND_SHIMMER, DURATION),
+        bed=bed,
+        air=air,
+        weight=envelope(SOUND_WEIGHT, DURATION),
+    )
+
+
 def generate(settings: ImageProcessingSettings = None):
     """
     Two circular waves, sin(k r - phase) exp(-fade r) from two sources, added to give the
@@ -363,7 +401,9 @@ def generate(settings: ImageProcessingSettings = None):
         hook_y=HOOK_Y,
         hook_colour=HOOK_COLOUR,
     )
-    settings.save_video(fps=FPS, crf=18)
+    sound = SOUNDS.get(settings.audio_tag, SOUNDS[SOUND])
+    track = soundtrack(sound, settings.audio_rng)
+    settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 
 

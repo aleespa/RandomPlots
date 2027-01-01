@@ -13,7 +13,9 @@ to fly a camera into. Keep the same rule, turn the cubes back, and it clicks shu
 Engineers call structures that open like this auxetic: pull them one way and they get wider
 in the other directions, instead of thinner.
 
-Made with Python, NVIDIA Warp & PyTorch.
+Listen: a choir that breathes in and out with the block.
+
+Made with Python, NVIDIA Warp & PyTorch. Sound synthesized in NumPy.
 #auxetic #geometry #mathart #generativeart #randomplots
 """
 
@@ -25,6 +27,7 @@ import warp as wp
 from scipy.interpolate import Akima1DInterpolator, CubicSpline
 
 from common.image_processing import ImageProcessingSettings
+from common.music import Scale, ambient_loop, envelope
 from common.render3d import Canvas, View, backdrop, camera, primary, soft_step, unit
 from common.render3d import Studio, studio
 from common.video import FPS, HEIGHT, WIDTH, frame_count, render_frames, smoothstep
@@ -76,6 +79,39 @@ PATH = (
     (12.6, -61.0, 29.0, 17.0, 0.30, 0.0),
     (15.0, -52.0, 27.0, 14.2, 0.30, 0.0),
 )
+
+
+# --- Sound: ambient, nothing struck. tag: (scale, root MIDI, chords on, high voices on) ---
+SOUNDS = {
+    "lung": ("major", 50, "choir", "pad"),
+    "jewel": ("lydian", 47, "pad", "choir"),
+}
+SOUND = "lung"
+CHORDS = (  # (start, length in seconds, scale degrees)
+    (13.8, 3.2, (0, 4, 7)),
+    (2.0, 4.4, (0, 4, 8, 9)),
+    (6.6, 2.8, (-3, 2, 4, 8)),
+    (9.6, 1.6, (0, 4, 7)),
+    (11.4, 1.6, (-2, 2, 5, 9)),
+)
+# (seconds, level): how open the chords are, the high shimmer, the weight of the drone
+SOUND_BRIGHT = (
+    (0, 0.12),
+    (4.1, 1),
+    (8.3, 0.9),
+    (10.3, 0.08),
+    (12.6, 0.9),
+    (14.7, 0.08),
+)
+SOUND_SHIMMER = (
+    (0, 0.05),
+    (4.2, 0.9),
+    (8, 0.5),
+    (10.2, 0.05),
+    (12.6, 0.8),
+    (14.6, 0.05),
+)
+SOUND_WEIGHT = ((0, 0.5), (4, 0.2), (7, 0.8), (10.3, 0.6), (12.6, 0.2), (14.7, 0.5))
 
 
 @wp.struct
@@ -444,6 +480,24 @@ class Scene:
         return self.canvas.finish(seed, bloom=0.14)
 
 
+def soundtrack(sound, rng):
+    """
+    Ambient loop. The sound breathes with the block: bright when it is open, dark when it is shut.
+    """
+    mode, root, bed, air = sound
+    return ambient_loop(
+        DURATION,
+        Scale(root, mode),
+        CHORDS,
+        rng,
+        bright=envelope(SOUND_BRIGHT, DURATION),
+        shimmer=envelope(SOUND_SHIMMER, DURATION),
+        bed=bed,
+        air=air,
+        weight=envelope(SOUND_WEIGHT, DURATION),
+    )
+
+
 def generate(settings: ImageProcessingSettings = None):
     """
     A 5x5x5 block of cubes. Cube (i, j, k) turns about its diagonal (1, 1, 1) by +angle when
@@ -479,7 +533,9 @@ def generate(settings: ImageProcessingSettings = None):
         hook_y=HOOK_Y,
         hook_colour=HOOK_COLOUR,
     )
-    settings.save_video(fps=FPS, crf=18)
+    sound = SOUNDS.get(settings.audio_tag, SOUNDS[SOUND])
+    track = soundtrack(sound, settings.audio_rng)
+    settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 
 

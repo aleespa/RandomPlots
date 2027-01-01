@@ -176,6 +176,24 @@ def quantize(times, duration: float, bpm: float, subdivision: int = 4, amount=1.
     return (times + amount * (snapped - times)) % duration
 
 
+
+def envelope(keys: Sequence, duration: float) -> Callable:
+    """
+    A smooth periodic curve through `keys`, (seconds, level) pairs in order: eased from each
+    to the next, and from the last round to the first. For `ambient_loop`.
+    """
+    times = np.array([k[0] for k in keys] + [keys[0][0] + duration], float)
+    levels = np.array([k[1] for k in keys] + [keys[0][1]], float)
+
+    def level(t):
+        t = times[0] + (t - times[0]) % duration
+        i = min(int(np.searchsorted(times, t, side="right")) - 1, len(keys) - 1)
+        x = (t - times[i]) / (times[i + 1] - times[i])
+        return levels[i] + (levels[i + 1] - levels[i]) * x * x * (3 - 2 * x)
+
+    return level
+
+
 def ambient_loop(
     duration: float,
     scale: Scale,

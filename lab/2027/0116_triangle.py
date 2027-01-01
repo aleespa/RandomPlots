@@ -12,7 +12,9 @@ The Swedish artist Oscar Reutersvärd drew an impossible triangle in 1934. Lione
 Penrose, father and son, made it famous in 1958, and it is now called the Penrose triangle.
 In 1968 the psychologist Richard Gregory published photographs of a real wooden one.
 
-Made with Python, NVIDIA Warp & PyTorch.
+Listen: an ambient chord that feels at home only while the triangle looks whole.
+
+Made with Python, NVIDIA Warp & PyTorch. Sound synthesized in NumPy.
 #penrosetriangle #opticalillusion #mathart #generativeart #randomplots
 """
 
@@ -23,6 +25,7 @@ import numpy as np
 import warp as wp
 
 from common.image_processing import ImageProcessingSettings
+from common.music import Scale, ambient_loop, envelope
 from common.render3d import Canvas, unit
 from common.video import FPS, HEIGHT, WIDTH, frame_count, render_frames
 
@@ -48,6 +51,24 @@ CENTRE_Y = 885  # px, the middle of the object
 LIGHT_TURNS = (
     4 / 3
 )  # of the three travelling lights per loop; thirds of a turn close it
+
+
+# --- Sound: ambient, nothing struck. tag: (scale, root MIDI, chords on, high voices on) ---
+SOUNDS = {
+    "gold": ("major", 53, "pad", "choir"),
+    "riddle": ("lydian", 48, "strings", "choir"),
+}
+SOUND = "gold"
+CHORDS = (  # (start, length in seconds, scale degrees)
+    (13.4, 3.4, (0, 4, 7, 9)),
+    (1.8, 4.0, (1, 4, 6, 10)),
+    (6.2, 3.4, (-2, 2, 5, 8)),
+    (10.0, 3.0, (-3, 1, 4, 8)),
+)
+# (seconds, level): how open the chords are, the high shimmer, the weight of the drone
+SOUND_BRIGHT = ((0.2, 0.9), (2.6, 0.3), (7.5, 0.65), (11.5, 0.35), (14.5, 1))
+SOUND_SHIMMER = ((0.3, 0.9), (2.2, 0.1), (7.5, 0.35), (12, 0.1), (14.6, 1))
+SOUND_WEIGHT = ((0.3, 0.2), (4, 0.7), (9, 0.7), (14.4, 0.2))
 
 
 @wp.struct
@@ -440,6 +461,24 @@ class Scene:
         return self.canvas.finish(seed, bloom=0.04)
 
 
+def soundtrack(sound, rng):
+    """
+    Ambient loop. Home chord while the triangle looks whole, unsettled ones while it is open.
+    """
+    mode, root, bed, air = sound
+    return ambient_loop(
+        DURATION,
+        Scale(root, mode),
+        CHORDS,
+        rng,
+        bright=envelope(SOUND_BRIGHT, DURATION),
+        shimmer=envelope(SOUND_SHIMMER, DURATION),
+        bed=bed,
+        air=air,
+        weight=envelope(SOUND_WEIGHT, DURATION),
+    )
+
+
 def generate(settings: ImageProcessingSettings = None):
     """
     Three square bars along x, y and z, joined end to end. Seen along (1, 1, 1) with parallel
@@ -472,7 +511,9 @@ def generate(settings: ImageProcessingSettings = None):
         hook_y=HOOK_Y,
         hook_colour=HOOK_COLOUR,
     )
-    settings.save_video(fps=FPS, crf=18)
+    sound = SOUNDS.get(settings.audio_tag, SOUNDS[SOUND])
+    track = soundtrack(sound, settings.audio_rng)
+    settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 
 

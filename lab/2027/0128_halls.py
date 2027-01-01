@@ -14,7 +14,9 @@ it grows back as the camera flies in between the columns, into a hall with no en
 again in front of an exact copy of the same islands. The recipe follows a 2013 example by
 Inigo Quilez.
 
-Made with Python, NVIDIA Warp & PyTorch.
+Listen: a far-off choir that grows deep inside the hall and opens as we fly out.
+
+Made with Python, NVIDIA Warp & PyTorch. Sound synthesized in NumPy.
 #apolloniangasket #fractal #mathart #generativeart #randomplots
 """
 
@@ -25,6 +27,7 @@ import warp as wp
 from scipy.interpolate import CubicSpline, PchipInterpolator
 
 from common.image_processing import ImageProcessingSettings
+from common.music import Scale, ambient_loop, envelope
 from common.render3d import Canvas, unit
 from common.video import FPS, HEIGHT, WIDTH, frame_count, render_frames, smoothstep
 
@@ -75,6 +78,24 @@ GROWS = (1.3, 4.1)  # seconds: the far side of the islands runs off into the haz
 ENDS = (5.6, 7.7)  # seconds: and comes back as the far mouth of the hall
 EXIT = 6.2  # where that is
 FAR = 42.0  # how far the hall goes in between: well beyond what the haze lets through
+
+
+# --- Sound: ambient, nothing struck. tag: (scale, root MIDI, chords on, high voices on) ---
+SOUNDS = {
+    "nave": ("minor", 48, "choir", "choir"),
+    "ember": ("lydian", 45, "strings", "pad"),
+}
+SOUND = "nave"
+CHORDS = (  # (start, length in seconds, scale degrees)
+    (11.6, 4.2, (0, 4, 7, 9)),
+    (2.0, 3.8, (-2, 2, 5, 7)),
+    (5.6, 3.0, (-4, 1, 3, 7)),
+    (8.6, 3.0, (-3, 1, 4, 8)),
+)
+# (seconds, level): how open the chords are, the high shimmer, the weight of the drone
+SOUND_BRIGHT = ((0.5, 0.5), (3.2, 0.9), (5.8, 0.55), (8.2, 1), (11.5, 0.6))
+SOUND_SHIMMER = ((0.8, 0.1), (3.4, 0.9), (5.6, 0.3), (7.8, 1), (11.5, 0.15))
+SOUND_WEIGHT = ((0.8, 0.1), (4.4, 1), (7, 0.9), (11.5, 0.1))
 
 
 @wp.struct
@@ -321,6 +342,24 @@ class Scene:
         return self.canvas.finish(seed, bloom=0.14)
 
 
+def soundtrack(sound, rng):
+    """
+    Ambient loop. The drone grows heavy indoors, and the sound opens at the mouth of the hall.
+    """
+    mode, root, bed, air = sound
+    return ambient_loop(
+        DURATION,
+        Scale(root, mode),
+        CHORDS,
+        rng,
+        bright=envelope(SOUND_BRIGHT, DURATION),
+        shimmer=envelope(SOUND_SHIMMER, DURATION),
+        bed=bed,
+        air=air,
+        weight=envelope(SOUND_WEIGHT, DURATION),
+    )
+
+
 def generate(settings: ImageProcessingSettings = None):
     """
     The solid is the zero set of a map repeated FOLDS times: fold each coordinate into
@@ -352,7 +391,9 @@ def generate(settings: ImageProcessingSettings = None):
         hook_y=HOOK_Y,
         hook_colour=HOOK_COLOUR,
     )
-    settings.save_video(fps=FPS, crf=18)
+    sound = SOUNDS.get(settings.audio_tag, SOUNDS[SOUND])
+    track = soundtrack(sound, settings.audio_rng)
+    settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 
 

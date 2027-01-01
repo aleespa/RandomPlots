@@ -14,7 +14,9 @@ sink. Take the magnet away, and the ferrofluid is a still black pool again.
 This is called the Rosensweig instability, described in 1967. Here it is sculpted in code,
 not filmed.
 
-Made with Python, NVIDIA Warp & PyTorch.
+Listen: dark ambient chords that rise with the spikes and breathe with the magnet.
+
+Made with Python, NVIDIA Warp & PyTorch. Sound synthesized in NumPy.
 #ferrofluid #magnetism #mathart #generativeart #randomplots
 """
 
@@ -27,6 +29,7 @@ import warp as wp
 from scipy.interpolate import CubicSpline, PchipInterpolator
 
 from common.image_processing import ImageProcessingSettings
+from common.music import Scale, ambient_loop, envelope
 from common.render3d import Canvas, View, camera, primary, soft_step
 from common.video import FPS, HEIGHT, WIDTH, frame_count, render_frames, smoothstep
 
@@ -100,6 +103,48 @@ LIGHTS = (
     ((2.5, -5.8, 4.4), (0.0, 0.3, 4.4), (0.36, 0.18, 0.0), 2.6 * TEAL),
 )
 BACK = (0.010, 0.030, 0.040)
+
+
+# --- Sound: ambient, nothing struck. tag: (scale, root MIDI, chords on, high voices on) ---
+SOUNDS = {
+    "iron": ("dorian", 45, "strings", "pad"),
+    "tide": ("minor", 47, "pad", "choir"),
+}
+SOUND = "iron"
+CHORDS = (  # (start, length in seconds, scale degrees)
+    (12.6, 4.0, (0, 4, 7)),
+    (1.2, 3.6, (-2, 2, 4, 7)),
+    (5.0, 3.4, (0, 3, 6, 8)),
+    (9.0, 3.2, (-3, 1, 4, 6)),
+)
+# (seconds, level): how open the chords are, the high shimmer, the weight of the drone
+SOUND_BRIGHT = (
+    (1.3, 0.1),
+    (3.5, 1),
+    (5.6, 0.7),
+    (7.4, 1),
+    (8.7, 0.7),
+    (10.1, 0.95),
+    (12.8, 0.1),
+)
+SOUND_SHIMMER = (
+    (1.3, 0.05),
+    (3.4, 0.9),
+    (5.5, 0.3),
+    (7.4, 0.8),
+    (8.7, 0.35),
+    (10.1, 0.7),
+    (12.5, 0.05),
+)
+SOUND_WEIGHT = (
+    (1, 0.2),
+    (3.6, 1),
+    (5.6, 0.5),
+    (7.4, 1),
+    (8.7, 0.5),
+    (10.1, 0.9),
+    (12.8, 0.2),
+)
 
 
 @wp.struct
@@ -478,6 +523,24 @@ class Scene:
         return self.canvas.finish(seed, bloom=0.16)
 
 
+def soundtrack(sound, rng):
+    """
+    Ambient loop. The chords rise with the spikes, and swell and sink with the magnet's pulses.
+    """
+    mode, root, bed, air = sound
+    return ambient_loop(
+        DURATION,
+        Scale(root, mode),
+        CHORDS,
+        rng,
+        bright=envelope(SOUND_BRIGHT, DURATION),
+        shimmer=envelope(SOUND_SHIMMER, DURATION),
+        bed=bed,
+        air=air,
+        weight=envelope(SOUND_WEIGHT, DURATION),
+    )
+
+
 def generate(settings: ImageProcessingSettings = None):
     """
     Ferrofluid in a dish under a changing vertical field. The liquid's surface is the zero
@@ -513,7 +576,9 @@ def generate(settings: ImageProcessingSettings = None):
         hook_y=HOOK_Y,
         hook_colour=HOOK_COLOUR,
     )
-    settings.save_video(fps=FPS, crf=18)
+    sound = SOUNDS.get(settings.audio_tag, SOUNDS[SOUND])
+    track = soundtrack(sound, settings.audio_rng)
+    settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 
 

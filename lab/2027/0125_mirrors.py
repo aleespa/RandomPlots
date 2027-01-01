@@ -13,7 +13,9 @@ Make the dodecahedron just large enough and its walls meet at exactly 90°. Now 
 fit round every edge and eight round every corner, for ever, and the mirrors line up
 perfectly. The picture follows light along the straight lines of that space.
 
-Made with Python, NVIDIA Warp & PyTorch.
+Listen: an ambient chord that opens out as the walls turn into mirrors.
+
+Made with Python, NVIDIA Warp & PyTorch. Sound synthesized in NumPy.
 #hyperbolicgeometry #dodecahedron #mathart #generativeart #randomplots
 """
 
@@ -25,6 +27,7 @@ import warp as wp
 from scipy.interpolate import CubicSpline, PchipInterpolator
 
 from common.image_processing import ImageProcessingSettings
+from common.music import Scale, ambient_loop, envelope
 from common.render3d import Canvas, unit
 from common.video import FPS, HEIGHT, WIDTH, frame_count, render_frames, smoothstep
 
@@ -83,6 +86,24 @@ AIM = (
 
 
 walls12 = wp.types.vector(length=12, dtype=wp.float32)
+
+
+# --- Sound: ambient, nothing struck. tag: (scale, root MIDI, chords on, high voices on) ---
+SOUNDS = {
+    "neon": ("minor", 50, "pad", "choir"),
+    "endless": ("dorian", 45, "choir", "choir"),
+}
+SOUND = "neon"
+CHORDS = (  # (start, length in seconds, scale degrees)
+    (12.8, 3.6, (0, 4, 7)),
+    (1.2, 4.2, (-2, 2, 4, 8)),
+    (5.6, 3.6, (-3, 1, 5, 9)),
+    (9.4, 3.2, (-4, 0, 4, 8)),
+)
+# (seconds, level): how open the chords are, the high shimmer, the weight of the drone
+SOUND_BRIGHT = ((0.3, 0.1), (4, 1), (6, 0.7), (8.5, 0.95), (10.6, 0.8), (13.6, 0.1))
+SOUND_SHIMMER = ((0.6, 0.05), (4, 0.8), (5.2, 1), (7.5, 0.4), (10.3, 0.9), (13.4, 0.05))
+SOUND_WEIGHT = ((0.5, 0.3), (5.2, 0.9), (8, 0.4), (10.4, 0.9), (13.5, 0.3))
 
 
 @wp.struct
@@ -451,6 +472,24 @@ class Scene:
         return self.canvas.finish(seed, bloom=0.22)
 
 
+def soundtrack(sound, rng):
+    """
+    Ambient loop. The sound opens as the walls turn to mirrors and closes as they fade.
+    """
+    mode, root, bed, air = sound
+    return ambient_loop(
+        DURATION,
+        Scale(root, mode),
+        CHORDS,
+        rng,
+        bright=envelope(SOUND_BRIGHT, DURATION),
+        shimmer=envelope(SOUND_SHIMMER, DURATION),
+        bed=bed,
+        air=air,
+        weight=envelope(SOUND_WEIGHT, DURATION),
+    )
+
+
 def generate(settings: ImageProcessingSettings = None):
     """
     The regular dodecahedron of hyperbolic space with dihedral angles of 90 degrees, in the
@@ -485,7 +524,9 @@ def generate(settings: ImageProcessingSettings = None):
         hook_y=HOOK_Y,
         hook_colour=HOOK_COLOUR,
     )
-    settings.save_video(fps=FPS, crf=18)
+    sound = SOUNDS.get(settings.audio_tag, SOUNDS[SOUND])
+    track = soundtrack(sound, settings.audio_rng)
+    settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 
 

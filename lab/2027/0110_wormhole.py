@@ -13,7 +13,9 @@ Nobody has ever observed a wormhole. The equations allow one, but holding it ope
 a kind of negative energy that we have never found in the amounts needed. The skies here are
 invented. The bending of the light is computed.
 
-Made with Python, NVIDIA Warp & PyTorch.
+Listen: an ambient chord that swells each time we pass through the throat of the wormhole.
+
+Made with Python, NVIDIA Warp & PyTorch. Sound synthesized in NumPy.
 #wormhole #generalrelativity #mathart #generativeart #randomplots
 """
 
@@ -26,6 +28,7 @@ import warp as wp
 from scipy.interpolate import CubicSpline
 
 from common.image_processing import ImageProcessingSettings
+from common.music import Scale, ambient_loop, envelope
 from common.render3d import Canvas, View, camera, unit
 from common.video import FPS, HEIGHT, WIDTH, frame_count, render_frames
 
@@ -78,6 +81,24 @@ GALAXY_NORMAL = (0.42, -0.50, 0.76)  # the way its disc faces
 GALAXY_TEXELS = 4096
 GALAXY_SPAN = 1.25  # half the side of its picture, in units of GALAXY_SIZE
 LEVELS = 11
+
+
+# --- Sound: ambient, nothing struck. tag: (scale, root MIDI, chords on, high voices on) ---
+SOUNDS = {
+    "drift": ("lydian", 50, "pad", "choir"),
+    "abyss": ("minor", 45, "choir", "pad"),
+}
+SOUND = "drift"
+CHORDS = (  # (start, length in seconds, scale degrees)
+    (13.0, 3.6, (0, 4, 8, 9)),
+    (3.4, 4.8, (-3, 2, 5, 8)),
+    (8.0, 2.8, (-2, 3, 4, 8)),
+    (10.8, 2.0, (-3, 1, 4, 9)),
+)
+# (seconds, level): how open the chords are, the high shimmer, the weight of the drone
+SOUND_BRIGHT = ((0, 0.3), (4.7, 1), (8, 0.75), (9.8, 0.5), (12, 1), (13.6, 0.35))
+SOUND_SHIMMER = ((1, 0.1), (4.9, 1), (7, 0.35), (10, 0.3), (12.1, 1), (13.8, 0.15))
+SOUND_WEIGHT = ((2, 0.1), (4.9, 1), (7, 0.2), (10, 0.2), (12.1, 1), (14, 0.1))
 
 
 @wp.struct
@@ -713,6 +734,24 @@ class Scene:
         return self.canvas.finish(seed, bloom=0.20)
 
 
+def soundtrack(sound, rng):
+    """
+    Ambient loop. The chords open and the drone swells at both passages through the throat.
+    """
+    mode, root, bed, air = sound
+    return ambient_loop(
+        DURATION,
+        Scale(root, mode),
+        CHORDS,
+        rng,
+        bright=envelope(SOUND_BRIGHT, DURATION),
+        shimmer=envelope(SOUND_SHIMMER, DURATION),
+        bed=bed,
+        air=air,
+        weight=envelope(SOUND_WEIGHT, DURATION),
+    )
+
+
 def generate(settings: ImageProcessingSettings = None):
     """
     Light in the Ellis wormhole, dl^2 + (1 + l^2) dOmega^2: l runs from our side through the
@@ -746,7 +785,9 @@ def generate(settings: ImageProcessingSettings = None):
         hook_y=HOOK_Y,
         hook_colour=HOOK_COLOUR,
     )
-    settings.save_video(fps=FPS, crf=18)
+    sound = SOUNDS.get(settings.audio_tag, SOUNDS[SOUND])
+    track = soundtrack(sound, settings.audio_rng)
+    settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 
 

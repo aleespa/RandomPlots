@@ -14,7 +14,9 @@ What it prints is its own skin, unrolled flat, again and again. One full print h
 surface area of a ball with the same radius as the circles. The sculptor and inventor Paul
 Schatz found the shape around 1930.
 
-Made with Python, NVIDIA Warp & PyTorch.
+Listen: desert-dusk ambient strings that rock with every roll.
+
+Made with Python, NVIDIA Warp & PyTorch. Sound synthesized in NumPy.
 #oloid #geometry #mathart #generativeart #randomplots
 """
 
@@ -28,6 +30,7 @@ from scipy.interpolate import CubicSpline
 from scipy.ndimage import distance_transform_edt, gaussian_filter
 
 from common.image_processing import ImageProcessingSettings
+from common.music import Scale, ambient_loop, envelope
 from common.render3d import Canvas, View, camera, primary, soft_step, unit
 from common.video import FPS, frame_count, render_frames
 
@@ -66,6 +69,23 @@ CAMERA = (
 GRAIN = 2048  # texels across the repeating patch of sand grain
 BED = (3072, 2816)  # texels of the print's map: along, across
 BED_HALF = 3.0  # half its width, in scene units
+
+
+# --- Sound: ambient, nothing struck. tag: (scale, root MIDI, chords on, high voices on) ---
+SOUNDS = {
+    "dune": ("dorian", 50, "strings", "choir"),
+    "dusk": ("minor", 47, "pad", "choir"),
+}
+SOUND = "dune"
+CHORDS = (  # (start, length in seconds, scale degrees)
+    (12.8, 3.8, (0, 4, 7, 9)),
+    (3.0, 3.6, (-2, 2, 4, 8)),
+    (6.8, 3.4, (-3, 1, 4, 7)),
+    (10.2, 2.8, (-4, 0, 3, 8)),
+)
+# (seconds, level): how open the chords are, the high shimmer, the weight of the drone
+SOUND_SHIMMER = ((1, 0.1), (5, 0.4), (9.4, 1), (13, 0.2))
+SOUND_WEIGHT = ((0.5, 0.7), (5, 0.4), (9.4, 0.1), (13.5, 0.7))
 
 
 @wp.struct
@@ -652,6 +672,24 @@ class Scene:
         return self.canvas.finish(seed)
 
 
+def soundtrack(sound, rng):
+    """
+    Ambient loop. The chords rock gently, twice per roll, and a shimmer comes in as the camera climbs.
+    """
+    mode, root, bed, air = sound
+    return ambient_loop(
+        DURATION,
+        Scale(root, mode),
+        CHORDS,
+        rng,
+        bright=lambda t: 0.55 - 0.25 * np.cos(4 * np.pi * TURNS * t / DURATION),
+        shimmer=envelope(SOUND_SHIMMER, DURATION),
+        bed=bed,
+        air=air,
+        weight=envelope(SOUND_WEIGHT, DURATION),
+    )
+
+
 def generate(settings: ImageProcessingSettings = None):
     """
     An oloid, the convex hull of two unit circles through each other's centres in
@@ -684,7 +722,9 @@ def generate(settings: ImageProcessingSettings = None):
         hook_y=HOOK_Y,
         hook_colour=HOOK_COLOUR,
     )
-    settings.save_video(fps=FPS, crf=18)
+    sound = SOUNDS.get(settings.audio_tag, SOUNDS[SOUND])
+    track = soundtrack(sound, settings.audio_rng)
+    settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 
 

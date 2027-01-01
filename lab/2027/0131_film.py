@@ -12,7 +12,9 @@ To be honest about it: the shape comes from a formula, dressed in the colours of
 film. Real soap would pull itself into a slightly different surface, one that keeps its area
 as small as it can.
 
-Made with Python, NVIDIA Warp & PyTorch.
+Listen: slow ambient chords that shimmer as the film swells.
+
+Made with Python, NVIDIA Warp & PyTorch. Sound synthesized in NumPy.
 #knottheory #soapfilm #mathart #generativeart #randomplots
 """
 
@@ -25,6 +27,7 @@ import warp as wp
 from scipy.interpolate import CubicSpline
 
 from common.image_processing import ImageProcessingSettings
+from common.music import Scale, ambient_loop, envelope
 from common.render3d import Canvas, View, camera, primary
 from common.video import FPS, HEIGHT, WIDTH, frame_count, render_frames
 
@@ -70,6 +73,24 @@ LIGHTS = (
     ((3.0, 6.5, 6.5), (2.6, -0.8, 0.0), (0.0, -0.8, 1.2), (1.9, 1.8, 1.9)),
 )
 BACK = (0.007, 0.021, 0.030)
+
+
+# --- Sound: ambient, nothing struck. tag: (scale, root MIDI, chords on, high voices on) ---
+SOUNDS = {
+    "iris": ("lydian", 53, "pad", "choir"),
+    "prism": ("major", 50, "strings", "pad"),
+}
+SOUND = "iris"
+CHORDS = (  # (start, length in seconds, scale degrees)
+    (13.0, 3.8, (0, 4, 8, 9)),
+    (2.8, 3.8, (-3, 2, 4, 8)),
+    (6.6, 3.6, (-2, 1, 5, 7)),
+    (10.2, 2.8, (-3, 2, 5, 9)),
+)
+# (seconds, level): how open the chords are, the high shimmer, the weight of the drone
+SOUND_BRIGHT = ((0.5, 0.4), (4, 0.7), (7.5, 1), (11.5, 0.65))
+SOUND_SHIMMER = ((1.5, 0.15), (5, 0.8), (8, 0.5), (11.5, 1), (14, 0.25))
+SOUND_WEIGHT = ((1, 0.2), (5, 0.7), (10, 0.3))
 
 
 @wp.struct
@@ -474,6 +495,24 @@ class Scene:
         return self.canvas.finish(seed, bloom=0.16)
 
 
+def soundtrack(sound, rng):
+    """
+    Ambient loop. The chords open as the camera nears the film; the shimmer swells when it bulges furthest, down and up.
+    """
+    mode, root, bed, air = sound
+    return ambient_loop(
+        DURATION,
+        Scale(root, mode),
+        CHORDS,
+        rng,
+        bright=envelope(SOUND_BRIGHT, DURATION),
+        shimmer=envelope(SOUND_SHIMMER, DURATION),
+        bed=bed,
+        air=air,
+        weight=envelope(SOUND_WEIGHT, DURATION),
+    )
+
+
 def generate(settings: ImageProcessingSettings = None):
     """
     The pages of the trefoil's Milnor fibration. On the 3-sphere |z|^2 + |w|^2 = 1, the
@@ -508,7 +547,9 @@ def generate(settings: ImageProcessingSettings = None):
         hook_y=HOOK_Y,
         hook_colour=HOOK_COLOUR,
     )
-    settings.save_video(fps=FPS, crf=18)
+    sound = SOUNDS.get(settings.audio_tag, SOUNDS[SOUND])
+    track = soundtrack(sound, settings.audio_rng)
+    settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 
 

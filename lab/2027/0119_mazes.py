@@ -13,7 +13,10 @@ We fly into the gold maze and follow its turns, with blue light soaking through 
 from next door. However far you go, you never reach it. So we cheat: we open a hole in the
 wall, slip through, and leave by the blue maze.
 
-Made with Python, NVIDIA Warp & PyTorch.
+Listen: warm ambient chords in the gold maze, cooler ones in the blue, and a shimmer at the
+crossing.
+
+Made with Python, NVIDIA Warp & PyTorch. Sound synthesized in NumPy.
 #gyroid #minimalsurface #mathart #generativeart #randomplots
 """
 
@@ -27,6 +30,7 @@ from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import gaussian_filter1d
 
 from common.image_processing import ImageProcessingSettings
+from common.music import Scale, ambient_loop, envelope
 from common.render3d import (
     Canvas,
     Studio,
@@ -97,6 +101,24 @@ ENDLESS = ((3.35, 4.7), (10.2, 11.6))
 LAMP = 0.75  # seconds: how far a light flies ahead of the camera through the tunnels
 HOLE = 0.18  # radius of the opening in the wall
 HOLE_TIMES = ((6.2, 7.2), (7.9, 8.8))  # seconds: it opens, and closes behind the camera
+
+
+# --- Sound: ambient, nothing struck. tag: (scale, root MIDI, chords on, high voices on) ---
+SOUNDS = {
+    "pearl": ("lydian", 52, "choir", "pad"),
+    "tunnel": ("dorian", 48, "pad", "choir"),
+}
+SOUND = "pearl"
+CHORDS = (  # (start, length in seconds, scale degrees)
+    (12.8, 3.8, (0, 4, 8, 9)),
+    (2.6, 3.8, (1, 4, 6, 8)),
+    (6.6, 3.6, (-2, 2, 5, 9)),
+    (10.0, 2.6, (-3, 2, 4, 6)),
+)
+# (seconds, level): how open the chords are, the high shimmer, the weight of the drone
+SOUND_BRIGHT = ((0.3, 0.5), (3.4, 0.8), (5.8, 0.6), (7, 1), (9.5, 0.45), (12.5, 0.7))
+SOUND_SHIMMER = ((0.5, 0.45), (4, 0.2), (6.9, 1), (9, 0.3), (12.8, 0.5))
+SOUND_WEIGHT = ((0.5, 0.1), (3.8, 0.8), (6.9, 0.4), (9, 1), (12.4, 0.1))
 
 
 @wp.struct
@@ -495,6 +517,24 @@ class Scene:
         return self.canvas.finish(seed)
 
 
+def soundtrack(sound, rng):
+    """
+    Ambient loop. Warm chords in the gold maze, cooler ones in the blue, a shimmer at the crossing.
+    """
+    mode, root, bed, air = sound
+    return ambient_loop(
+        DURATION,
+        Scale(root, mode),
+        CHORDS,
+        rng,
+        bright=envelope(SOUND_BRIGHT, DURATION),
+        shimmer=envelope(SOUND_SHIMMER, DURATION),
+        bed=bed,
+        air=air,
+        weight=envelope(SOUND_WEIGHT, DURATION),
+    )
+
+
 def generate(settings: ImageProcessingSettings = None):
     """
     The gyroid sin x cos y + sin y cos z + sin z cos x = 0, thickened into a wall and cut to
@@ -526,7 +566,9 @@ def generate(settings: ImageProcessingSettings = None):
         hook_y=HOOK_Y,
         hook_colour=HOOK_COLOUR,
     )
-    settings.save_video(fps=FPS, crf=18)
+    sound = SOUNDS.get(settings.audio_tag, SOUNDS[SOUND])
+    track = soundtrack(sound, settings.audio_rng)
+    settings.save_video(fps=FPS, crf=18, audio=track)
     gc.collect()
 
 
