@@ -204,10 +204,10 @@ counts stay balanced.
 | 2027-01-01 | Fri | 3D Art | `lab/2027/0101_mirrors.py` | Four Mirror Balls Make a Fractal | music ok |
 | 2027-01-02 | Sat | Graphs & Networks | `lab/2026/1229.py` | Six Degrees of Separation | music ok |
 | 2027-01-03 | Sun | Complex Analysis | `lab/2026/1230.py` | Why e^(iπ) = −1 | music ok |
-| 2027-01-04 | Mon | 3D Art | `lab/2027/0104_bloom.py` | This Sculpture Is Only Spinning | pitched |
+| 2027-01-04 | Mon | 3D Art | `lab/2027/0104_bloom.py` | This Sculpture Is Only Spinning | in progress |
 | 2027-01-05 | Tue | Cellular Automata | `lab/2027/0101.py` | A Rule That Copies Anything | music ok |
 | 2027-01-06 | Wed | Curves & Differential Geometry | `lab/2027/0102.py` | The Star Hidden in an Ellipse | music ok |
-| 2027-01-07 | Thu | 3D Art | `lab/2027/0107_stars.py` | There Are Stars Inside This Cube | pitched |
+| 2027-01-07 | Thu | 3D Art | `lab/2027/0107_stars.py` | There Are Stars Inside This Cube | in progress |
 | 2027-01-08 | Fri | Probability & Randomness | `lab/2027/0103.py` | A Drunk Man Always Finds His Way Home | music ok |
 | 2027-01-09 | Sat | Topology & Higher Dimensions | `lab/2027/0104.py` | Every Ring Is Linked to Every Other | music ok |
 | 2027-01-10 | Sun | 3D Art | `lab/2027/0110_3d.py` |  | todo |

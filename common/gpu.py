@@ -1,6 +1,7 @@
 """
 Torch helpers shared by GPU-rendered videos: device choice, Gaussian blur/bloom
-(`wide_blur` for large radii) and bilinear point splatting. Images are (H, W, C) float tensors.
+(`wide_blur` for large radii), bilinear point splatting and `develop`, the last step of a 3D
+render. Images are (H, W, C) float tensors.
 """
 
 import torch
@@ -90,3 +91,23 @@ def splat(
         inside = (ix >= 0) & (ix < width) & (iy >= 0) & (iy < height)
         index = iy.clamp(0, height - 1) * width + ix.clamp(0, width - 1)
         flat.index_add_(0, index, colours * (corner * inside)[:, None])
+
+
+def develop(linear: torch.Tensor, seed: int) -> torch.Tensor:
+    """
+    A linear-light RGB render (H, W, 3) as display values 0..255: Khronos PBR Neutral tone
+    mapping (bright colours keep their hue), gamma 2.2 and one level of dither, so dark
+    gradients don't band. Seed it with the frame number.
+    """
+    start, desaturation = 0.76, 0.15
+    low = linear.amin(-1, keepdim=True)
+    c = linear - torch.where(low < 0.08, low - 6.25 * low * low, 0.04)
+    peak = c.amax(-1, keepdim=True)
+    d = 1 - start
+    new = 1 - d * d / (peak + d - start)
+    grey = 1 - 1 / (desaturation * (peak - new) + 1)
+    hot = c * new / peak.clamp_min(1e-6) * (1 - grey) + new * grey
+    c = torch.where(peak < start, c, hot).clamp(0, 1) ** (1 / 2.2) * 255
+    rng = torch.Generator(c.device).manual_seed(seed)
+    noise = torch.rand(2, *c.shape[:2], 1, generator=rng, device=c.device)
+    return (c + 0.5 + noise[0] - noise[1]).clamp(0, 255)  # render_frames truncates
