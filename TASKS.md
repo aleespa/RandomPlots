@@ -7,15 +7,15 @@ Ready without doing anything: every day to 2027-01-22.
 
 ## 1. Approve six finished Reels (owner)
 Rendered with sound on 2026-12-29, match their scripts, pass `check_reel`. Only the owner's OK is missing.
-- [ ] 01-23 An AI Learned to Add With Five Clocks: `outputs/20270113/20270113.mp4`
-- [ ] 02-02 Five Cells, 1,103 Generations of Chaos: `outputs/20270120/20270120.mp4`
-- [ ] 02-10 An AI Beat a 56-Year-Old Record by One Multiplication: `outputs/20270125/20270125.mp4`
-- [ ] 02-13 The Mirror Apollo 11 Left on the Moon: `outputs/20270127/20270127.mp4`
-- [ ] 02-17 Can You Hear the Shape of a Drum?: `outputs/20270130/20270130.mp4`
-- [ ] 02-28 This AI Image Starts as Pure Noise: `outputs/20270206/20270206.mp4`
+- [x] 01-23 An AI Learned to Add With Five Clocks: `outputs/20270113/20270113.mp4`
+- [x] 02-02 Five Cells, 1,103 Generations of Chaos: `outputs/20270120/20270120.mp4`
+- [x] 02-10 An AI Beat a 56-Year-Old Record by One Multiplication: `outputs/20270125/20270125.mp4`
+- [x] 02-13 The Mirror Apollo 11 Left on the Moon: `outputs/20270127/20270127.mp4`
+- [x] 02-17 Can You Hear the Shape of a Drum?: `outputs/20270130/20270130.mp4`
+- [x] 02-28 This AI Image Starts as Pure Noise: `outputs/20270206/20270206.mp4`
 
 ## 2. Queue them (Claude, after 1)
-- [ ] Rows to `music ok`, `drive_queue add`, commit, push, check they are online
+- [x] Rows to `music ok`, `drive_queue add`, commit, push, check they are online
 - [ ] Then remove their folders from `outputs/` (ask first)
 
 ## 3. Keep the Instagram token alive (Claude, with the owner's OK)

@@ -223,7 +223,7 @@ counts stay balanced.
 | 2027-01-20 | Wed | Number Theory | `lab/2027/0111.py` | Every Even Number Is Two Primes (Probably) | music ok |
 | 2027-01-21 | Thu | Fluids & Flow Fields | `lab/2027/0112.py` | Every Boat Leaves a 19.47° Wake | music ok |
 | 2027-01-22 | Fri | 3D Art | `lab/2027/0122_pins.py` | Nothing Here Moves Sideways | music ok |
-| 2027-01-23 | Sat | AI & Machine Learning | `lab/2027/0113.py` | An AI Learned to Add With Five Clocks | in progress |
+| 2027-01-23 | Sat | AI & Machine Learning | `lab/2027/0113.py` | An AI Learned to Add With Five Clocks | music ok |
 | 2027-01-24 | Sun | Tilings & Geometry | `lab/2027/0114.py` | You Can't Stack Oranges Better Than This | music ok |
 | 2027-01-25 | Mon | 3D Art | `lab/2027/0125_mirrors.py` | One Room, Mirrored Forever | music ok |
 | 2027-01-26 | Tue | Chaos & Attractors | `lab/2027/0115.py` | Three Stars Let Go From Rest. One Gets Thrown Out. | music ok |
@@ -238,7 +238,7 @@ counts stay balanced.
 | Date | Day | Category | Script | Title | Status |
 |---|---|---|---|---|---|
 | 2027-02-01 | Mon | AI & Machine Learning | `lab/2027/0119.py` | An AI Found 512 Cards With No SET | music ok |
-| 2027-02-02 | Tue | Cellular Automata | `lab/2027/0120.py` | Five Cells, 1,103 Generations of Chaos | in progress |
+| 2027-02-02 | Tue | Cellular Automata | `lab/2027/0120.py` | Five Cells, 1,103 Generations of Chaos | music ok |
 | 2027-02-03 | Wed | 3D Art | `lab/2027/0203_breathe.py` | This Solid Block Can Breathe | music ok |
 | 2027-02-04 | Thu | Curves & Differential Geometry | `lab/2027/0121.py` | The Fastest Way Down Isn't a Straight Line | music ok |
 | 2027-02-05 | Fri | Machine Proofs | `lab/2027/0122.py` | The Proof Is 200 Terabytes Long | music ok |
@@ -246,14 +246,14 @@ counts stay balanced.
 | 2027-02-07 | Sun | Probability & Randomness | `lab/2027/0123.py` | Two of These 23 People Probably Share a Birthday | music ok |
 | 2027-02-08 | Mon | Topology & Higher Dimensions | `lab/2027/0124.py` | This Bottle Has No Inside | music ok |
 | 2027-02-09 | Tue | 3D Art | `lab/2027/0209_3d.py` |  | todo |
-| 2027-02-10 | Wed | AI & Machine Learning | `lab/2027/0125.py` | An AI Beat a 56-Year-Old Record by One Multiplication | in progress |
+| 2027-02-10 | Wed | AI & Machine Learning | `lab/2027/0125.py` | An AI Beat a 56-Year-Old Record by One Multiplication | music ok |
 | 2027-02-11 | Thu | Pattern Formation | `lab/2027/0126.py` | Why a Snowflake's Six Arms Match | music ok |
 | 2027-02-12 | Fri | 3D Art | `lab/2027/0212_3d.py` |  | todo |
-| 2027-02-13 | Sat | Optics & Billiards | `lab/2027/0127.py` | The Mirror Apollo 11 Left on the Moon | in progress |
+| 2027-02-13 | Sat | Optics & Billiards | `lab/2027/0127.py` | The Mirror Apollo 11 Left on the Moon | music ok |
 | 2027-02-14 | Sun | 3D Art | `lab/2027/0214_heart.py` |  | todo |
 | 2027-02-15 | Mon | Machine Proofs | `lab/2027/0128.py` | Four Colours Are Enough for Any Map | music ok |
 | 2027-02-16 | Tue | Fourier & Harmonics | `lab/2027/0129.py` | Every Note Draws Its Own Picture | music ok |
-| 2027-02-17 | Wed | Waves & Quantum | `lab/2027/0130.py` | Can You Hear the Shape of a Drum? | in progress |
+| 2027-02-17 | Wed | Waves & Quantum | `lab/2027/0130.py` | Can You Hear the Shape of a Drum? | music ok |
 | 2027-02-18 | Thu | 3D Art | `lab/2027/0218_3d.py` |  | todo |
 | 2027-02-19 | Fri | AI & Machine Learning | `lab/2027/0131.py` | An AI Solved This Olympiad Problem in 19 Seconds | music ok |
 | 2027-02-20 | Sat | Fractals | `lab/2027/0201.py` | This Fern Is Four Lines of Maths | music ok |
@@ -264,7 +264,7 @@ counts stay balanced.
 | 2027-02-25 | Thu | Fluids & Flow Fields | `lab/2027/0204.py` | A Vortex Street Only Survives at 0.281 | music ok |
 | 2027-02-26 | Fri | Tilings & Geometry | `lab/2027/0205.py` | Every Triangle Hides an Equilateral Triangle | music ok |
 | 2027-02-27 | Sat | 3D Art | `lab/2027/0227_3d.py` |  | todo |
-| 2027-02-28 | Sun | AI & Machine Learning | `lab/2027/0206.py` | This AI Image Starts as Pure Noise | in progress |
+| 2027-02-28 | Sun | AI & Machine Learning | `lab/2027/0206.py` | This AI Image Starts as Pure Noise | music ok |
 
 ## March 2027
 
