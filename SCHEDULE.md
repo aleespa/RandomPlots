@@ -245,7 +245,7 @@ counts stay balanced.
 | 2027-02-06 | Sat | 3D Art | `lab/2027/0206_oloid.py` | The Shape That Rolls on Its Whole Skin | music ok |
 | 2027-02-07 | Sun | Probability & Randomness | `lab/2027/0123.py` | Two of These 23 People Probably Share a Birthday | music ok |
 | 2027-02-08 | Mon | Topology & Higher Dimensions | `lab/2027/0124.py` | This Bottle Has No Inside | music ok |
-| 2027-02-09 | Tue | 3D Art | `lab/2027/0209_fourth.py` | This Glass Turns in the Fourth Dimension | in progress |
+| 2027-02-09 | Tue | 3D Art | `lab/2027/0209_fourth.py` | This Glass Turns in the Fourth Dimension | music ok |
 | 2027-02-10 | Wed | AI & Machine Learning | `lab/2027/0125.py` | An AI Beat a 56-Year-Old Record by One Multiplication | music ok |
 | 2027-02-11 | Thu | Pattern Formation | `lab/2027/0126.py` | Why a Snowflake's Six Arms Match | music ok |
 | 2027-02-12 | Fri | 3D Art | `lab/2027/0212_blackhole.py` | What a Black Hole Does to Light | music ok |
@@ -260,10 +260,10 @@ counts stay balanced.
 | 2027-02-21 | Sun | 3D Art | `lab/2027/0221_lotus.py` | This Glass Hides a Picture in Its Light | music ok |
 | 2027-02-22 | Mon | Number Theory | `lab/2027/0202.py` | 1729 Is Not a Dull Number | music ok |
 | 2027-02-23 | Tue | Machine Proofs | `lab/2027/0203.py` | A Sudoku Needs 17 Clues: 5,472,730,538 Grids Checked | music ok |
-| 2027-02-24 | Wed | 3D Art | `lab/2027/0224_paper.py` | One Pull Folds the Whole Sheet | in progress |
+| 2027-02-24 | Wed | 3D Art | `lab/2027/0224_paper.py` | One Pull Folds the Whole Sheet | music ok |
 | 2027-02-25 | Thu | Fluids & Flow Fields | `lab/2027/0204.py` | A Vortex Street Only Survives at 0.281 | music ok |
 | 2027-02-26 | Fri | Tilings & Geometry | `lab/2027/0205.py` | Every Triangle Hides an Equilateral Triangle | music ok |
-| 2027-02-27 | Sat | 3D Art | `lab/2027/0227_pipe.py` | One Pipe Fills This Cube | in progress |
+| 2027-02-27 | Sat | 3D Art | `lab/2027/0227_pipe.py` | One Pipe Fills This Cube | music ok |
 | 2027-02-28 | Sun | AI & Machine Learning | `lab/2027/0206.py` | This AI Image Starts as Pure Noise | music ok |
 
 ## March 2027

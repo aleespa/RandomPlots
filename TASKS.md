@@ -6,12 +6,12 @@ Ready: every day to 02-28 except the 3D slots below and whatever that command li
 ## 1. Finish the February 3D Reels
 The owner approved all seven ideas and left the music to Claude: build, check, queue, no further OK needed.
 - [x] 02-21 `0221_lotus.py`: queued in Drive
-- [ ] 02-09 `0209_fourth.py`
+- [x] 02-09 `0209_fourth.py`: queued in Drive
 - [x] 02-12 `0212_blackhole.py`: queued in Drive
 - [x] 02-14 `0214_heart.py`: queued in Drive
 - [ ] 02-18 `0218_shells.py`
-- [ ] 02-24 `0224_paper.py`
-- [ ] 02-27 `0227_pipe.py`
+- [x] 02-24 `0224_paper.py`: queued in Drive
+- [x] 02-27 `0227_pipe.py`: queued in Drive
 
 For each (scripts may be half done; looks in `lab/2027/looks_0209_0227.py`, guide in `docs/3D_ART_GUIDE.md`):
 1. `uv run python main.py lab.2027.<name>` if `outputs/2027<name>/` has no finished video with sound
