@@ -210,28 +210,28 @@ counts stay balanced.
 | 2027-01-07 | Thu | 3D Art | `lab/2027/0107_stars.py` | There Are Stars Inside This Cube | music ok |
 | 2027-01-08 | Fri | Probability & Randomness | `lab/2027/0103.py` | A Drunk Man Always Finds His Way Home | music ok |
 | 2027-01-09 | Sat | Topology & Higher Dimensions | `lab/2027/0104.py` | Every Ring Is Linked to Every Other | music ok |
-| 2027-01-10 | Sun | 3D Art | `lab/2027/0110_triangle.py` | This Triangle Can't Exist. Here It Is. | pitched |
+| 2027-01-10 | Sun | 3D Art | `lab/2027/0110_wormhole.py` | Falling Through a Wormhole | in progress |
 | 2027-01-11 | Mon | Pattern Formation | `lab/2027/0105.py` | Why No Two Fingerprints Match | music ok |
 | 2027-01-12 | Tue | Optics & Billiards | `lab/2027/0106.py` | The Heart in Your Coffee Cup | music ok |
-| 2027-01-13 | Wed | 3D Art | `lab/2027/0113_magnet.py` | A Magnet Makes This Liquid Grow Spikes | pitched |
+| 2027-01-13 | Wed | 3D Art | `lab/2027/0113_magnet.py` | A Magnet Makes This Liquid Grow Spikes | in progress |
 | 2027-01-14 | Thu | Fourier & Harmonics | `lab/2027/0107.py` | You Hear a Note That Isn't There | music ok |
 | 2027-01-15 | Fri | Waves & Quantum | `lab/2027/0108.py` | A Rogue Wave Is Just Bad Timing | music ok |
-| 2027-01-16 | Sat | 3D Art | `lab/2027/0116_wormhole.py` | Falling Through a Wormhole | pitched |
+| 2027-01-16 | Sat | 3D Art | `lab/2027/0116_triangle.py` | This Triangle Can't Exist. Here It Is. | in progress |
 | 2027-01-17 | Sun | Fractals | `lab/2027/0109.py` | Fold a Strip of Paper, Get a Dragon | music ok |
 | 2027-01-18 | Mon | Machine Proofs | `lab/2027/0110.py` | It Stops After 47,176,870 Steps | music ok |
-| 2027-01-19 | Tue | 3D Art | `lab/2027/0119_mazes.py` | Two Mazes That Never Meet | pitched |
+| 2027-01-19 | Tue | 3D Art | `lab/2027/0119_mazes.py` | Two Mazes That Never Meet | in progress |
 | 2027-01-20 | Wed | Number Theory | `lab/2027/0111.py` | Every Even Number Is Two Primes (Probably) | music ok |
 | 2027-01-21 | Thu | Fluids & Flow Fields | `lab/2027/0112.py` | Every Boat Leaves a 19.47° Wake | music ok |
-| 2027-01-22 | Fri | 3D Art | `lab/2027/0122_pins.py` | Nothing Here Moves Sideways | pitched |
+| 2027-01-22 | Fri | 3D Art | `lab/2027/0122_pins.py` | Nothing Here Moves Sideways | in progress |
 | 2027-01-23 | Sat | AI & Machine Learning | `lab/2027/0113.py` | An AI Learned to Add With Five Clocks | in progress |
 | 2027-01-24 | Sun | Tilings & Geometry | `lab/2027/0114.py` | You Can't Stack Oranges Better Than This | music ok |
-| 2027-01-25 | Mon | 3D Art | `lab/2027/0125_mirrors.py` | One Room, Mirrored Forever | pitched |
+| 2027-01-25 | Mon | 3D Art | `lab/2027/0125_mirrors.py` | One Room, Mirrored Forever | in progress |
 | 2027-01-26 | Tue | Chaos & Attractors | `lab/2027/0115.py` | Three Stars Let Go From Rest. One Gets Thrown Out. | music ok |
 | 2027-01-27 | Wed | Machine Proofs | `lab/2027/0116.py` | Every Rubik's Cube Is 20 Moves From Solved | music ok |
-| 2027-01-28 | Thu | 3D Art | `lab/2027/0128_cathedral.py` | You Can Fly Inside This Equation | pitched |
+| 2027-01-28 | Thu | 3D Art | `lab/2027/0128_halls.py` | You Can Fly Inside This Equation | in progress |
 | 2027-01-29 | Fri | Graphs & Networks | `lab/2027/0117.py` | A New Road That Makes Traffic Worse | music ok |
 | 2027-01-30 | Sat | Complex Analysis | `lab/2027/0118.py` | The Reason This Series Breaks Is Imaginary | music ok |
-| 2027-01-31 | Sun | 3D Art | `lab/2027/0131_film.py` | A Soap Film Tied in a Knot | pitched |
+| 2027-01-31 | Sun | 3D Art | `lab/2027/0131_film.py` | A Soap Film Tied in a Knot | in progress |
 
 ## February 2027
 
@@ -239,10 +239,10 @@ counts stay balanced.
 |---|---|---|---|---|---|
 | 2027-02-01 | Mon | AI & Machine Learning | `lab/2027/0119.py` | An AI Found 512 Cards With No SET | music ok |
 | 2027-02-02 | Tue | Cellular Automata | `lab/2027/0120.py` | Five Cells, 1,103 Generations of Chaos | in progress |
-| 2027-02-03 | Wed | 3D Art | `lab/2027/0203_breathe.py` | This Solid Block Can Breathe | pitched |
+| 2027-02-03 | Wed | 3D Art | `lab/2027/0203_breathe.py` | This Solid Block Can Breathe | in progress |
 | 2027-02-04 | Thu | Curves & Differential Geometry | `lab/2027/0121.py` | The Fastest Way Down Isn't a Straight Line | music ok |
 | 2027-02-05 | Fri | Machine Proofs | `lab/2027/0122.py` | The Proof Is 200 Terabytes Long | music ok |
-| 2027-02-06 | Sat | 3D Art | `lab/2027/0206_oloid.py` | The Shape That Rolls on Its Whole Skin | pitched |
+| 2027-02-06 | Sat | 3D Art | `lab/2027/0206_oloid.py` | The Shape That Rolls on Its Whole Skin | in progress |
 | 2027-02-07 | Sun | Probability & Randomness | `lab/2027/0123.py` | Two of These 23 People Probably Share a Birthday | music ok |
 | 2027-02-08 | Mon | Topology & Higher Dimensions | `lab/2027/0124.py` | This Bottle Has No Inside | music ok |
 | 2027-02-09 | Tue | 3D Art | `lab/2027/0209_3d.py` |  | todo |
