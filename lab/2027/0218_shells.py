@@ -48,9 +48,9 @@ HOOK_Y = 262
 HOOK_COLOUR = "#f4f0e7"
 
 DURATION = 15.0  # seconds, a loop
-COVER_SECONDS = 7.5
+COVER_SECONDS = 7.9
 FRAME_COUNT = frame_count(DURATION)
-SAMPLES = 12  # rays per pixel
+SAMPLES = 10  # rays per pixel
 
 # --- The shells -----------------------------------------------------------------------
 # Raup's three numbers and the finish of each shell:
@@ -63,7 +63,20 @@ NUMBERS = "at grow wide slide ribs flames bands white red spin tilt roll".split(
 SHELLS = (  # `at` is the middle of its rest, in seconds
     (0.0, 3.10, 0.94, 0.00, 0.00, 1.0, 0.00, 0.35, 0.90, 145, 62, 0),  # nautilus
     (3.5, 1.75, 1.90, 0.00, 1.00, 0.8, 0.25, 0.00, 0.15, 190, 60, 0),  # ammonite
-    (7.2, 2.00, 1.02, 0.66, 0.00, 0.6, 0.80, 0.00, 1.00, 228, 12, 10),  # round sea snail
+    (
+        7.2,
+        2.00,
+        1.02,
+        0.66,
+        0.00,
+        0.6,
+        0.80,
+        0.00,
+        1.00,
+        228,
+        12,
+        10,
+    ),  # round sea snail
     (11.0, 1.30, 1.02, 0.73, 0.15, 0.9, 0.30, 0.00, 0.55, 318, -5, -10),  # tower shell
 )
 REST = 1.0  # seconds each shell holds still
@@ -71,8 +84,8 @@ START = 0.45  # the loop begins this long after the middle of the first rest
 TURNS = 12  # whorls in the mesh, more than any of them shows
 RIBS = 26  # per turn
 WALL = 0.085  # thickness of the shell, in radii of the tube
-ROWS = (1500, 12, 170)  # along the outside, round the lip, and back down the inside
-COLUMNS = 120
+ROWS = (1400, 12, 150)  # along the outside, round the lip, and back down the inside
+COLUMNS = 96
 
 # (seconds, closeness, aim across, aim up): 1 fits the whole shell in the frame
 CLOSE = (
@@ -232,7 +245,9 @@ def shade(
             if wp.dot(n, d) > 0.0:
                 n = n - 2.0 * wp.dot(n, d) * d
             look = wp.clamp(-wp.dot(n, d), 0.0, 1.0)
-            skin = painted(mark[0], mark[1], paint, state)
+            skin = wp.vec3(0.0, 0.0, 0.0)
+            if inner < 0.999:
+                skin = painted(mark[0], mark[1], paint, state)
             film = nacre(
                 1.25 * look + 0.10 * wander + 0.16 * wp.sin(mark[1] + 0.9 * mark[0])
             )

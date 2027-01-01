@@ -9,7 +9,7 @@ The owner approved all seven ideas and left the music to Claude: build, check, q
 - [x] 02-09 `0209_fourth.py`: queued in Drive
 - [x] 02-12 `0212_blackhole.py`: queued in Drive
 - [x] 02-14 `0214_heart.py`: queued in Drive
-- [ ] 02-18 `0218_shells.py`
+- [x] 02-18 `0218_shells.py`: queued in Drive
 - [x] 02-24 `0224_paper.py`: queued in Drive
 - [x] 02-27 `0227_pipe.py`: queued in Drive
 

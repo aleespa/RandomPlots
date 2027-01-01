@@ -254,7 +254,7 @@ counts stay balanced.
 | 2027-02-15 | Mon | Machine Proofs | `lab/2027/0128.py` | Four Colours Are Enough for Any Map | music ok |
 | 2027-02-16 | Tue | Fourier & Harmonics | `lab/2027/0129.py` | Every Note Draws Its Own Picture | music ok |
 | 2027-02-17 | Wed | Waves & Quantum | `lab/2027/0130.py` | Can You Hear the Shape of a Drum? | music ok |
-| 2027-02-18 | Thu | 3D Art | `lab/2027/0218_shells.py` | Every Seashell Is One Formula | in progress |
+| 2027-02-18 | Thu | 3D Art | `lab/2027/0218_shells.py` | Every Seashell Is One Formula | music ok |
 | 2027-02-19 | Fri | AI & Machine Learning | `lab/2027/0131.py` | An AI Solved This Olympiad Problem in 19 Seconds | music ok |
 | 2027-02-20 | Sat | Fractals | `lab/2027/0201.py` | This Fern Is Four Lines of Maths | music ok |
 | 2027-02-21 | Sun | 3D Art | `lab/2027/0221_lotus.py` | This Glass Hides a Picture in Its Light | music ok |
