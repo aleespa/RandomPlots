@@ -34,7 +34,7 @@ Credentials live in `.env` at the repo root (gitignored):
     IG_ACCESS_TOKEN=...      # long-lived token, scope instagram_business_content_publish
     IG_USER_ID=...           # optional; looked up from the token when missing
     IG_API_VERSION=v23.0     # optional
-    DRIVE_FOLDER_ID=...      # only for tools.drive_queue (automatic posting)
+    DRIVE_FOLDER_ID=...      # only for tools.drive_queue (daily posting)
 
 Environment variables with the same names win over the file.
 """

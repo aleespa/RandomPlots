@@ -58,8 +58,8 @@ iterate with `RP_FPS=10` previews, then do the full timed render and verificatio
 
 - Set `video ok` when the user approves the picture.
 - Set `music ok` once a soundtrack is chosen (doc section "Soundtrack") and the user has approved
-  the final video: GitHub posts `music ok` Reels by itself. Then run
-  `uv run python -m tools.drive_queue add <date>` and commit and push (CLAUDE.md, "Automatic posting").
+  the final video: the daily posting run publishes `music ok` Reels. Then run
+  `uv run python -m tools.drive_queue add <date>` and commit and push (CLAUDE.md, "Daily posting").
 - `posted` is set by `uv run python -m tools.post_reel <date>` when it publishes, which you
   run only when the user tells you to post (dry-run first). If the user posted by hand,
   set it when they say so.

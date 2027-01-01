@@ -1,19 +1,17 @@
 # Posts the day's Reel from Google Drive; see tools/drive_queue.py.
 name: Post today's Reel
 
+# Started by hand, once a day: the "Run workflow" button on the Actions page, or
+# `gh workflow run post_reel.yml`. There is no timer, because GitHub's started hours late or not
+# at all. Running it twice is harmless: a Reel that is already posted is skipped.
 on:
-  schedule:
-    # Posts at 18:07 UK time if GitHub is punctual, but it can start a run hours late or skip it.
-    # So it starts every hour from midday (in UTC): the first step ends any run before 18:00 UK
-    # time, after midnight included, and a run does nothing once the day's Reel is posted.
-    - cron: "7 12-21 * * *"
   workflow_dispatch:
     inputs:
       date:
-        description: Posting date YYYY-MM-DD (empty for today)
+        description: Posting date YYYY-MM-DD (empty for today, UK time)
         default: ""
-      publish:
-        description: Really publish (off = test run)
+      test:
+        description: Test only, publish nothing
         type: boolean
         default: false
 
@@ -28,45 +26,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - name: Check the time
-        id: gate
+      - name: Choose the date
+        id: day
         env:
-          EVENT: ${{ github.event_name }}
           DATE: ${{ inputs.date }}
-        run: |
-          # The date is fixed here, so a run that crosses midnight can't move on to the next Reel.
-          read -r today hour <<< "$(TZ=Europe/London date '+%F %H')"
-          if [ "$EVENT" = "schedule" ] && [ "$hour" -lt 18 ]; then
-            echo "It is before 18:00 UK time: nothing to post yet."
-            exit 0
-          fi
-          echo "date=${DATE:-$today}" >> "$GITHUB_OUTPUT"
+        run: echo "date=${DATE:-$(TZ=Europe/London date +%F)}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
-        if: steps.gate.outputs.date
         with:
           ref: master
       - uses: actions/setup-python@v5
-        if: steps.gate.outputs.date
         with:
           python-version: "3.13"
-      - if: steps.gate.outputs.date
-        run: |
+      - run: |
           pip install --quiet loguru
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
       - name: Post
-        if: steps.gate.outputs.date
         env:
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
-          DATE: ${{ steps.gate.outputs.date }}
-          TEST: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
+          DATE: ${{ steps.day.outputs.date }}
+          TEST: ${{ inputs.test }}
         run: |
           args=("$DATE")
           if [ "$TEST" = "true" ]; then args+=(--dry-run); fi
           python -m tools.drive_queue post "${args[@]}"
       - name: Mark it posted
-        if: steps.gate.outputs.date
         run: |
           if git diff --quiet SCHEDULE.md; then exit 0; fi
           git config user.name "github-actions[bot]"

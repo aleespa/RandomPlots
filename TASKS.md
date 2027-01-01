@@ -1,4 +1,6 @@
-# What stops automatic posting until 2027-02-28
+# What is left for posting every day until 2027-02-28
+
+Posting is one manual run a day: "Run workflow" on GitHub's Actions page, or `gh workflow run post_reel.yml`.
 
 Updated 2027-01-01 17:00. `uv run python -m tools.drive_queue status --days 60` shows the live state.
 Ready: every day to 02-28 except the 3D slots below and whatever that command lists.

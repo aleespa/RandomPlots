@@ -1,10 +1,10 @@
 """
-Automatic posting: approved Reels wait in a Google Drive folder and GitHub posts them.
+Daily posting: approved Reels wait in a Google Drive folder and GitHub posts them when asked.
 
     uv run python -m tools.drive_queue add 2026-12-30         # check a Reel, copy it to Drive
     uv run python -m tools.drive_queue status                 # what is ready for the next days
     uv run python -m tools.drive_queue post --dry-run         # today's Reel, publishing nothing
-    uv run python -m tools.drive_queue post 2026-12-30        # what GitHub runs every day
+    uv run python -m tools.drive_queue post 2026-12-30        # what the GitHub run does
 
 `add` runs on this PC. It takes only rows that are `music ok`, runs every `post_reel` check, and
 copies the video to FOLDER (Google Drive for desktop uploads it) with its `_render.json`, the
