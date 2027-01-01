@@ -1,42 +1,28 @@
-# What stops automatic posting until the last rendered Reel (2027-02-28)
+# What stops automatic posting until 2027-02-28
 
-Checked 2027-01-01. Tick a line when it is done; delete this file when all are.
-`uv run python -m tools.drive_queue status --days 60` shows the live state.
+Updated 2027-01-01 17:00. `uv run python -m tools.drive_queue status --days 60` shows the live state.
+Ready: every day to 02-28 except the 3D slots below and whatever that command lists.
 
-Ready without doing anything: every day to 2027-01-22.
+## 1. Finish the February 3D Reels
+The owner approved all seven ideas and left the music to Claude: build, check, queue, no further OK needed.
+- [x] 02-21 `0221_lotus.py`: queued in Drive
+- [ ] 02-09 `0209_fourth.py`
+- [ ] 02-12 `0212_blackhole.py`
+- [ ] 02-14 `0214_heart.py`
+- [ ] 02-18 `0218_shells.py`
+- [ ] 02-24 `0224_paper.py`
+- [ ] 02-27 `0227_pipe.py`
 
-## 1. Approve six finished Reels (owner)
-Rendered with sound on 2026-12-29, match their scripts, pass `check_reel`. Only the owner's OK is missing.
-- [x] 01-23 An AI Learned to Add With Five Clocks: `outputs/20270113/20270113.mp4`
-- [x] 02-02 Five Cells, 1,103 Generations of Chaos: `outputs/20270120/20270120.mp4`
-- [x] 02-10 An AI Beat a 56-Year-Old Record by One Multiplication: `outputs/20270125/20270125.mp4`
-- [x] 02-13 The Mirror Apollo 11 Left on the Moon: `outputs/20270127/20270127.mp4`
-- [x] 02-17 Can You Hear the Shape of a Drum?: `outputs/20270130/20270130.mp4`
-- [x] 02-28 This AI Image Starts as Pure Noise: `outputs/20270206/20270206.mp4`
+For each (scripts may be half done; looks in `lab/2027/looks_0209_0227.py`, guide in `docs/3D_ART_GUIDE.md`):
+1. `uv run python main.py lab.2027.<name>` if `outputs/2027<name>/` has no finished video with sound
+2. `uv run python -m tools.check_reel <date>` must pass; look at the check sheet and full-size frames
+3. Row to `music ok`, `uv run python -m tools.drive_queue add <date>`, commit, push
+4. Confirm `drive_queue status` says ready
 
-## 2. Queue them (Claude, after 1)
-- [x] Rows to `music ok`, `drive_queue add`, commit, push, check they are online
-- [ ] Then remove their folders from `outputs/` (ask first)
+## 2. Keep the Instagram token alive (needs the owner's OK)
+It lasts 60 days, last renewal unknown. If it expires, every post fails.
+- [ ] `uv run python -m tools.post_reel --refresh-token`, then update the `IG_ACCESS_TOKEN` GitHub secret
 
-## 3. Keep the Instagram token alive (Claude, with the owner's OK)
-It lasts 60 days and its last renewal is unknown. If it expires, every post fails.
-- [ ] `uv run python -m tools.post_reel --refresh-token`
-- [ ] Update the `IG_ACCESS_TOKEN` secret on GitHub
-- [ ] Note the new expiry date here, and renew again before it
-
-## 4. Fill seven empty 3D slots
-No video exists for these days, so nothing would post.
-- [ ] 02-09
-- [ ] 02-12
-- [ ] 02-14 Liquid Heart (Valentine's Day)
-- [ ] 02-18
-- [ ] 02-21
-- [ ] 02-24
-- [ ] 02-27
-
-For each: idea, look frames, owner's OK, full render, ambient music, owner's choice, queue.
-Without new videos: move the finished Reels up to close the gaps, so posting runs without a break to 02-21.
-
-## 5. Settle one licence question (owner)
-- [ ] 01-28 You Can Fly Inside This Equation: its core formula follows a 2013 example by Inigo Quilez; an
-      online copy of it is marked non-commercial. Keep with credit, ask him, or swap the Reel.
+## 3. Licence question (owner)
+- [ ] 01-28 You Can Fly Inside This Equation follows a 2013 Inigo Quilez example; an online copy of it is
+      marked non-commercial. Keep with credit, ask him, or swap the Reel. Queued for now.

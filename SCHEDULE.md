@@ -257,7 +257,7 @@ counts stay balanced.
 | 2027-02-18 | Thu | 3D Art | `lab/2027/0218_shells.py` | Every Seashell Is One Formula | in progress |
 | 2027-02-19 | Fri | AI & Machine Learning | `lab/2027/0131.py` | An AI Solved This Olympiad Problem in 19 Seconds | music ok |
 | 2027-02-20 | Sat | Fractals | `lab/2027/0201.py` | This Fern Is Four Lines of Maths | music ok |
-| 2027-02-21 | Sun | 3D Art | `lab/2027/0221_lotus.py` | This Glass Hides a Picture in Its Light | in progress |
+| 2027-02-21 | Sun | 3D Art | `lab/2027/0221_lotus.py` | This Glass Hides a Picture in Its Light | music ok |
 | 2027-02-22 | Mon | Number Theory | `lab/2027/0202.py` | 1729 Is Not a Dull Number | music ok |
 | 2027-02-23 | Tue | Machine Proofs | `lab/2027/0203.py` | A Sudoku Needs 17 Clues: 5,472,730,538 Grids Checked | music ok |
 | 2027-02-24 | Wed | 3D Art | `lab/2027/0224_paper.py` | One Pull Folds the Whole Sheet | in progress |
